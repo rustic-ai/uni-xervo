@@ -752,6 +752,13 @@ fn require_absolute_http_url(
     Ok(())
 }
 
+/// Accepted `style` values for `remote/llamacpp` `document_extract`.
+///
+/// Kept in step with `doc_parse::style_from_str` by hand: that module is
+/// feature-gated on the providers that run a document VLM, and this validator
+/// is not.
+const LLAMACPP_DOC_STYLES: [&str; 3] = ["granite-docling", "mineru", "olmocr"];
+
 /// Validate `remote/llamacpp` options.
 ///
 /// `base_url` is required for every task: llama.cpp has no hosted default
@@ -778,13 +785,6 @@ fn require_absolute_http_url(
 /// depends on whether `llama-server` was started with `--mmproj` and the
 /// second follows from the request key this crate chooses. Both are properties
 /// of the server process or the wire call, not things the catalog can know.
-/// Accepted `style` values for `remote/llamacpp` `document_extract`.
-///
-/// Kept in step with `doc_parse::style_from_str` by hand: that module is
-/// feature-gated on the providers that run a document VLM, and this validator
-/// is not.
-const LLAMACPP_DOC_STYLES: [&str; 3] = ["granite-docling", "mineru", "olmocr"];
-
 fn validate_llamacpp_options(provider_id: &str, task: ModelTask, options: &Value) -> Result<()> {
     let is_embed = matches!(task, ModelTask::Embed);
 

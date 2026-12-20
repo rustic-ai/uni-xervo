@@ -9,9 +9,9 @@
 Targets a llama.cpp [`llama-server`](https://github.com/ggml-org/llama.cpp/tree/master/tools/server).
 Use `remote/openai` for generic OpenAI-compatible servers; use this provider when
 the server is llama.cpp — for bounded embedding input, for text or vision
-generation, for reranking against a locally served model, for text, image and
-audio embedding with EmbeddingGemma 2, and for document extraction with a GGUF
-document VLM.
+generation, for reranking against a locally served model, for text, image,
+audio and video embedding with EmbeddingGemma 2, and for document extraction
+with a GGUF document VLM.
 
 One `llama-server` process serves one model, so aliases for different tasks
 point at different servers (different `base_url`s).
@@ -20,33 +20,48 @@ point at different servers (different `base_url`s).
 
 ### `embed`
 
-`llama-server` **never truncates embedding input**. Encoder models such as BGE
-are non-causal, so the whole prompt must fit in one physical batch
-(`--ubatch-size`) and inside the context (`--ctx-size`); a longer prompt is
-rejected with an HTTP error (`input is too large to process` /
-`exceeds the available context size`).
+`llama-server` **never truncates embedding input**. Embedding models are
+non-causal, so each input must fit in one physical batch (`--ubatch-size`) and
+inside one slot's context (`--ctx-size` divided by `--parallel`); a longer
+input is rejected with an HTTP error (`input (N tokens) is too large to
+process` / `input (N tokens) is larger than the max context size`).
 
 This provider bounds every input deterministically before embedding:
 
-1. A text with at most `max_input_tokens - 2` characters cannot exceed the
-   budget (every WordPiece token consumes at least one character), so it is
-   sent as a plain string with no extra round trip.
-2. Longer texts are sent to the server's native `POST /tokenize` with
+1. Every text is sent to the server's native `POST /tokenize` with
    `add_special: true`, which returns the exact ids the server would embed,
-   special tokens included.
-3. If that sequence is longer than `max_input_tokens`, the first
-   `max_input_tokens - 1` ids plus the trailing special token (`[SEP]`) are
-   sent to `/v1/embeddings` as a **token array**. llama.cpp embeds integer
-   arrays verbatim, so there is no lossy detokenize round trip.
+   special tokens included. No character count is a safe shortcut:
+   SentencePiece byte fallback turns one character into several tokens
+   (Gemma tokenizes 10 Egyptian hieroglyphs into 42 tokens). The call takes
+   0.3–1.4 ms against 8–234 ms for the embedding.
+2. A text that fits `max_input_tokens` is sent as the original string.
+3. A longer text is tokenized again with `add_special: false`; comparing the
+   two tells which trailing ids are special tokens (`[SEP]` for BERT, `<eos>`
+   for Gemma). The leading ids plus those trailing special ids,
+   `max_input_tokens` in all, are sent to `/v1/embeddings` as a **token
+   array**. llama.cpp embeds integer arrays verbatim, so there is no lossy
+   detokenize round trip.
 
 Batches keep input order and return exactly one vector per input. Server-side
 input-size rejections surface as `RuntimeError::InferenceError` naming
 `max_input_tokens`; they are not retried and do not trip the circuit breaker.
 
-The server's context is shared by every input in one request, so a large call
-is split into chunks of `max_batch_inputs` (default 8), sent one at a time and
-in order. Each chunk goes through the circuit breaker on its own, and usage is
-summed.
+A large call is split into chunks of `max_batch_inputs` (default 8), sent one
+at a time and in order. The server limits each input, not the request — 256
+inputs totalling 453k tokens went through one request on
+`-c 2048 -ub 2048 --parallel 1` — so the reason to split is time:
+`request_timeout_secs` bounds each request, and a chunk has to finish inside
+it. Size the batch so that
+
+```text
+max_batch_inputs × longest input (tokens) ÷ server tokens per second < request_timeout_secs
+```
+
+On a 4-thread CPU, 8 inputs of about 2,000 tokens took 52 s against the
+default 60 s. The alias-level `timeout` wraps the whole multi-chunk call, so
+it has to allow for every chunk. Each chunk goes through the circuit breaker
+on its own, an error names the inputs the failing chunk covered
+(`inputs 8..16 of 20`), and usage is summed.
 
 For Matryoshka models such as EmbeddingGemma 2, `output_dimensions` cuts every
 vector to its first N values and normalizes it again (the server has no
@@ -57,7 +72,8 @@ the width the server returns, and every vector is checked against it first.
 ### `embed_multimodal`
 
 A `llama-server` with typed content input on `/v1/embeddings` (llama.cpp PR
-#29556), started with `--mmproj`, embeds text, images and audio into one space.
+#29556), started with `--mmproj`, embeds text, images, audio and video into one
+space.
 EmbeddingGemma 2 (architecture `gemma-embedding2`, llama.cpp PR #30054) is the
 model this is built for. Each `MultimodalInput` becomes one
 `{"content": [parts]}` element of `input` and yields one vector:
@@ -67,7 +83,7 @@ model this is built for. Each `MultimodalInput` becomes one
 | `Text(s)` | `{"type": "text", "text": s}` |
 | `Image(Bytes)` | `{"type": "image_url", "image_url": {"url": "data:<mime>;base64,…"}}` |
 | `Image(Url)` | `{"type": "image_url", "image_url": {"url": u}}`; the server fetches only public addresses unless started with `--media-allow-private-urls` |
-| `Audio(Bytes)` | `{"type": "input_audio", "input_audio": {"data": <base64>, "format": f}}`, `f` from the MIME type: `audio/wav`, `audio/x-wav`, `audio/wave` → `wav`; `audio/mpeg`, `audio/mp3` → `mp3`; `audio/flac`, `audio/x-flac` → `flac` |
+| `Audio(Bytes)` | `{"type": "input_audio", "input_audio": {"data": <base64>, "format": f}}`, `f` from the MIME type: `audio/wav`, `audio/x-wav`, `audio/wave`, `audio/vnd.wave` → `wav`; `audio/mpeg`, `audio/mp3`, `audio/x-mp3`, `audio/mpeg3` → `mp3`; `audio/flac`, `audio/x-flac` → `flac` |
 | `Audio(Pcm)` | encoded to 16-bit mono WAV (channels averaged), then as above |
 | `Video(Bytes)` / `Video(Url)` | `{"type": "input_video", "input_video": {"url": …}}`; tested with an H.264 MP4 on `llama-server` build 13368 |
 
@@ -75,11 +91,14 @@ Before any request is sent, every block's modality must be in the alias's
 `modalities` (otherwise `CapabilityMismatch` naming the alias), no input may be
 empty, and audio must have one of the MIME types above (both `Config`). What a
 server accepts depends on how it was started, so `modalities` is set per alias.
-`video` is not in the default: add it to `modalities` for a server that decodes
-video (tested on `llama-server` build 13368 with an H.264 MP4). A server started
-without `--mmproj` rejects any media part, and media bytes it cannot decode are
-rejected too; both come back as a non-retryable `InferenceError` that does not
-count against the circuit breaker.
+`video` works (tested on `llama-server` build 13368 with an H.264 MP4) but is
+not in the default, because a clip expands into hundreds of tokens (669 for a
+2 s 160×120 clip): add it to `modalities` once the server is sized for it. A
+server started without `--mmproj` rejects any media part, and media bytes it
+cannot decode or a media URL it cannot download are rejected too; each comes
+back as a non-retryable `InferenceError` with the server's message that does
+not count against the circuit breaker. A media URL on a private or
+unresolvable host is an HTTP 400, a non-retryable `ApiError`.
 
 There is no token pre-pass, for the same reason as for `generate`: the tokens
 an image or clip expands into come from the projector. An overlong request
@@ -248,8 +267,10 @@ single-model server accepts any value.
 
 ### Embedding
 
-`max_input_tokens` must not exceed the server's `--ubatch-size` or
-`--ctx-size`. For BGE Small, start the server with the model's real limit so
+`max_input_tokens` must not exceed the server's `--ubatch-size`, nor
+`--ctx-size` divided by `--parallel`: each slot gets an equal share of the
+context, so `-c 8192 --parallel 4` allows 2,048 tokens per input. For BGE
+Small, start the server with the model's real limit so
 misconfiguration fails loudly instead of silently indexing past the model's
 position table:
 
@@ -257,8 +278,9 @@ position table:
 llama-server -m bge-small-en-v1.5-q8_0.gguf --embedding -c 512 -ub 512 --port 8080
 ```
 
-If the provider returns an `InferenceError` mentioning `too large to process`,
-the server's batch or context is smaller than `max_input_tokens`.
+If the provider returns an `InferenceError` mentioning `too large to process`
+or `larger than the max context size`, the server's batch or per-slot context
+is smaller than `max_input_tokens`.
 
 ### EmbeddingGemma 2
 
@@ -266,21 +288,23 @@ Needs a llama.cpp build with the `gemma-embedding2` architecture (llama.cpp PR
 #30054; build b11457 is reported working). An older server fails on the first
 request with `unknown model architecture`; the provider cannot detect the
 server version at load. Use BF16 or Q8 weights: FP16 gives NaN or degraded
-vectors. The model's context is 8,192 tokens shared by every input in a
-request, and its guides recommend `--parallel 1`.
+vectors. The model's context is 8,192 tokens per input, and its guides
+recommend `--parallel 1`, which gives one slot the whole `--ctx-size`.
 
 ```bash
 # Text only
 llama-server -m embeddinggemma-2-Q8_0.gguf --embeddings --pooling mean \
   -c 8192 -b 8192 -ub 8192 --parallel 1 --port 8081
 
-# Text, image and audio
-llama-server -m embeddinggemma-2-Q8_0.gguf --mmproj mmproj-embeddinggemma-2-Q8_0.gguf \
-  --embeddings --pooling mean -c 8192 -b 8192 -ub 8192 --parallel 1 -ngl 99 --port 8081
+# Text, image, audio and video
+llama-server -m embeddinggemma-2-Q8_0.gguf --mmproj mmproj-BF16.gguf \
+  --embeddings --pooling mean -c 8192 -b 8192 -ub 8192 --parallel 1 --port 8081
 ```
 
-These commands come from the model's setup guides and have not yet been run
-against this provider.
+Both files come from
+[`unsloth/embeddinggemma-2-GGUF`](https://huggingface.co/unsloth/embeddinggemma-2-GGUF).
+These commands were run against this provider on `llama-server` build 13368
+(macOS arm64).
 
 Task prefixes (`task: search result | query: …`) are not added by the
 provider; callers prepend them.

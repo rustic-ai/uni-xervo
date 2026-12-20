@@ -19,13 +19,22 @@
 //! | `Video(Url)` | `{"type": "input_video", "input_video": {"url": u}}` |
 //!
 //! The audio format comes from the MIME type: `audio/wav`, `audio/x-wav`,
-//! `audio/wave` → `wav`; `audio/mpeg`, `audio/mp3` → `mp3`; `audio/flac`,
-//! `audio/x-flac` → `flac`. Any other type is rejected before sending. The
-//! video part shape is not yet confirmed against a running server, which is
-//! why `video` is not in the default `modalities`.
+//! `audio/wave`, `audio/vnd.wave` → `wav`; `audio/mpeg`, `audio/mp3`,
+//! `audio/x-mp3`, `audio/mpeg3` → `mp3`; `audio/flac`, `audio/x-flac` →
+//! `flac`. Any other type is rejected before sending.
 //!
-//! An image URL is fetched by the server, which reaches only public addresses
-//! unless it was started with `--media-allow-private-urls`.
+//! Every part shape above, video included, was confirmed against
+//! `llama-server` build 13368 (an H.264 MP4 clip embeds as one vector).
+//! Video is still opt-in: it is not in the default `modalities`, because a
+//! clip expands into hundreds of tokens (669 for a 2 s 160×120 clip), so a
+//! server has to be sized for it.
+//!
+//! An image or video URL is fetched by the server, which reaches only public
+//! addresses unless it was started with `--media-allow-private-urls`. A
+//! private or unresolvable host is rejected with HTTP 400, and a URL that
+//! does not download with HTTP 500 "Failed to download image"; both surface
+//! with the server's message and are neither retried nor counted against the
+//! circuit breaker.
 //!
 //! # Checks before sending
 //!
@@ -33,7 +42,8 @@
 //! ([`RuntimeError::CapabilityMismatch`] naming the alias otherwise), no input
 //! may be empty, and audio bytes must have a mapped MIME type (both
 //! [`RuntimeError::Config`]). What a server accepts depends on how it was
-//! started, so `modalities` is per alias.
+//! started, so `modalities` is per alias. Media is base64-encoded chunk by
+//! chunk afterwards, so a large call never holds every encoded input at once.
 //!
 //! # Input length
 //!
@@ -41,9 +51,13 @@
 //! image or clip expands into come from the projector. An overlong request
 //! is rejected by the server and surfaces as a non-retryable
 //! [`RuntimeError::InferenceError`] naming `--ubatch-size` and `--ctx-size`,
-//! kept off the circuit breaker as in [`super::embed`].
+//! kept off the circuit breaker as every deterministic rejection is (see the
+//! [parent module](super)).
 //!
-//! Batching and Matryoshka sizes work as in [`super::embed`].
+//! Batching and Matryoshka sizes work as in [`super::embed`]:
+//! `max_batch_inputs` keeps each request inside `request_timeout_secs`, and
+//! an image or clip counts as many tokens as the projector makes of it when
+//! sizing a chunk. An error from a chunk names the inputs it covered.
 //!
 //! # Options
 //!
@@ -54,7 +68,7 @@
 //! | `embedding_dimensions` | integer > 0 | yes | vector width the server returns (768 for EmbeddingGemma 2) |
 //! | `output_dimensions` | integer > 0, ≤ `embedding_dimensions` | no | Matryoshka size: vectors are cut to this length and normalized again |
 //! | `modalities` | array of `"text"`, `"image"`, `"audio"`, `"video"` | no | what this server accepts, default `["text", "image", "audio"]` |
-//! | `max_batch_inputs` | integer > 0 | no | most inputs per HTTP request, default 8 |
+//! | `max_batch_inputs` | integer > 0 | no | most inputs per HTTP request, default 8; keeps each request inside `request_timeout_secs` |
 //!
 //! An `embed` alias and an `embed_multimodal` alias on the same server must
 //! use the same `output_dimensions`, or their vectors cannot be compared.
@@ -63,7 +77,7 @@ use super::embed::{
     finish_vectors, merge_usage, parse_embedding_dimensions, parse_max_batch_inputs,
     parse_output_dimensions,
 };
-use super::{LlamaCppCommon, PROVIDER_ID, post_json};
+use super::{LlamaCppCommon, PROVIDER_ID, call_through_breaker, post_json, with_chunk_context};
 use crate::error::{Result, RuntimeError};
 use crate::provider::remote_common::{encode_pcm_to_wav, parse_openai_embeddings_response};
 use crate::traits::{
@@ -79,8 +93,9 @@ use serde_json::{Value, json};
 // Configuration
 // ---------------------------------------------------------------------------
 
-/// Modalities assumed when `modalities` is unset. Video is left out until a
-/// live test passes on `llama-server`.
+/// Modalities assumed when `modalities` is unset. Video works on
+/// `llama-server` build 13368 but is opt-in, since a clip expands into
+/// hundreds of tokens and the server has to be sized for it.
 pub(crate) const DEFAULT_MODALITIES: [Modality; 3] =
     [Modality::Text, Modality::Image, Modality::Audio];
 
@@ -187,8 +202,8 @@ pub(crate) fn audio_format(media_type: &str) -> Option<&'static str> {
         .trim()
         .to_ascii_lowercase();
     match base.as_str() {
-        "audio/wav" | "audio/x-wav" | "audio/wave" => Some("wav"),
-        "audio/mpeg" | "audio/mp3" => Some("mp3"),
+        "audio/wav" | "audio/x-wav" | "audio/wave" | "audio/vnd.wave" => Some("wav"),
+        "audio/mpeg" | "audio/mp3" | "audio/x-mp3" | "audio/mpeg3" => Some("mp3"),
         "audio/flac" | "audio/x-flac" => Some("flac"),
         _ => None,
     }
@@ -202,8 +217,17 @@ fn data_uri(media_type: &str, data: &[u8]) -> String {
     format!("data:{};base64,{}", media_type, b64(data))
 }
 
+/// The error for audio bytes whose MIME type has no server decoder.
+fn unmapped_audio_type(media_type: &str) -> RuntimeError {
+    RuntimeError::Config(format!(
+        "llama.cpp cannot embed audio of type '{}'; use WAV, MP3 or FLAC \
+         (audio/wav, audio/mpeg, audio/flac) or AudioInput::Pcm",
+        media_type
+    ))
+}
+
 /// Map one block to its content part. Fails only on an unmapped audio MIME
-/// type.
+/// type, which [`check_input`] already rejects before any request.
 pub(crate) fn block_to_part(block: &MultimodalBlock) -> Result<Value> {
     Ok(match block {
         MultimodalBlock::Text(text) => json!({ "type": "text", "text": text }),
@@ -215,13 +239,7 @@ pub(crate) fn block_to_part(block: &MultimodalBlock) -> Result<Value> {
             "image_url": { "url": data_uri(media_type, data) }
         }),
         MultimodalBlock::Audio(AudioInput::Bytes { data, media_type }) => {
-            let format = audio_format(media_type).ok_or_else(|| {
-                RuntimeError::Config(format!(
-                    "llama.cpp cannot embed audio of type '{}'; use WAV, MP3 or FLAC \
-                     (audio/wav, audio/mpeg, audio/flac) or AudioInput::Pcm",
-                    media_type
-                ))
-            })?;
+            let format = audio_format(media_type).ok_or_else(|| unmapped_audio_type(media_type))?;
             json!({
                 "type": "input_audio",
                 "input_audio": { "data": b64(data), "format": format }
@@ -248,7 +266,9 @@ pub(crate) fn block_to_part(block: &MultimodalBlock) -> Result<Value> {
     })
 }
 
-/// Check one input against the alias's modalities before anything is sent.
+/// Check one input before anything is sent: it has blocks, every block's
+/// modality is in the alias's `modalities`, and audio bytes have a MIME type
+/// the server can decode.
 pub(crate) fn check_input(
     alias: &str,
     modalities: &[Modality],
@@ -276,6 +296,11 @@ pub(crate) fn check_input(
                 configured.join(", "),
                 modality_name(m)
             )));
+        }
+        if let MultimodalBlock::Audio(AudioInput::Bytes { media_type, .. }) = block
+            && audio_format(media_type).is_none()
+        {
+            return Err(unmapped_audio_type(media_type));
         }
     }
     Ok(())
@@ -321,8 +346,13 @@ impl LlamaCppMultimodalEmbeddingModel {
         }
     }
 
-    /// Send one chunk and decode it.
-    async fn embed_chunk(&self, inputs: &[Value]) -> Result<EmbedResult> {
+    /// Encode, send and decode one chunk. `offset` is the index of the
+    /// chunk's first input within the whole call.
+    async fn embed_chunk(&self, chunk: &[MultimodalInput], offset: usize) -> Result<EmbedResult> {
+        let inputs = chunk
+            .iter()
+            .map(input_to_json)
+            .collect::<Result<Vec<_>>>()?;
         let body = post_json(
             &self.client,
             &self.cfg.common,
@@ -340,6 +370,7 @@ impl LlamaCppMultimodalEmbeddingModel {
             result.vectors,
             self.cfg.dimensions,
             self.cfg.output_dimensions,
+            offset,
         )?;
         Ok(EmbedResult {
             vectors,
@@ -357,29 +388,21 @@ impl MultimodalEmbeddingModel for LlamaCppMultimodalEmbeddingModel {
                 usage: None,
             });
         }
-        // Every check and every part is settled before the first request.
+        // Every check runs before the first request; media is encoded chunk
+        // by chunk afterwards.
         for (i, input) in inputs.iter().enumerate() {
             check_input(&self.alias, &self.cfg.modalities, i, input)?;
         }
-        let wire = inputs
-            .iter()
-            .map(input_to_json)
-            .collect::<Result<Vec<_>>>()?;
 
-        let mut vectors = Vec::with_capacity(wire.len());
+        let total = inputs.len();
+        let mut vectors = Vec::with_capacity(total);
         let mut usage = None;
-        for chunk in wire.chunks(self.cfg.max_batch_inputs) {
-            // Input-size and not-supported rejections are deterministic, so
-            // they are returned as `Ok(Err(..))` and do not trip the breaker.
-            let result = self
-                .cb
-                .call(move || async move {
-                    match self.embed_chunk(chunk).await {
-                        Err(e @ RuntimeError::InferenceError(_)) => Ok(Err(e)),
-                        other => other.map(Ok),
-                    }
-                })
-                .await??;
+        for (n, chunk) in inputs.chunks(self.cfg.max_batch_inputs).enumerate() {
+            let start = n * self.cfg.max_batch_inputs;
+            let end = start + chunk.len();
+            let result = call_through_breaker(&self.cb, || self.embed_chunk(chunk, start))
+                .await
+                .map_err(|e| with_chunk_context(e, start, end, total))?;
             vectors.extend(result.vectors);
             usage = merge_usage(usage, result.usage);
         }
@@ -486,8 +509,11 @@ mod tests {
             ("audio/wav", "wav"),
             ("audio/x-wav", "wav"),
             ("audio/wave", "wav"),
+            ("audio/vnd.wave", "wav"),
             ("audio/mpeg", "mp3"),
             ("audio/mp3", "mp3"),
+            ("audio/x-mp3", "mp3"),
+            ("audio/mpeg3", "mp3"),
             ("audio/flac", "flac"),
             ("audio/x-flac", "flac"),
             ("Audio/WAV; codecs=1", "wav"),
@@ -636,5 +662,18 @@ mod tests {
         .unwrap_err();
         assert!(matches!(err, RuntimeError::Config(_)), "{err:?}");
         assert!(err.to_string().contains("input 1"), "{err}");
+    }
+
+    #[test]
+    fn check_input_rejects_an_unmapped_audio_type() {
+        let input = MultimodalInput {
+            blocks: vec![MultimodalBlock::Audio(AudioInput::Bytes {
+                data: vec![0],
+                media_type: "audio/ogg".into(),
+            })],
+        };
+        let err = check_input("a/b", &DEFAULT_MODALITIES, 0, &input).unwrap_err();
+        assert!(matches!(err, RuntimeError::Config(_)), "{err:?}");
+        assert!(err.to_string().contains("audio/ogg"), "{err}");
     }
 }

@@ -13,6 +13,33 @@ All notable changes to this project are documented in this file.
 arm. Adding the next modality will then not break anyone. `VideoInput` is
 exported from `uni_xervo::traits` and the prelude.
 
+`ImageInput`, `AudioInput` and the new `VideoInput` are `#[non_exhaustive]`
+too, so a `match` on them outside this crate also needs a wildcard arm.
+Constructing their variants is unchanged.
+
+A `remote/llamacpp` `embed` call is now split into `ceil(n / 8)` HTTP
+requests (`max_batch_inputs`, default 8), sent one after another. A call
+that used to be one request is now several, each bounded by
+`request_timeout_secs`; the alias-level `timeout` covers all of them, so
+raise it if it was sized for one request.
+
+`remote/llamacpp` now tokenizes every `embed` input through `/tokenize`,
+not only those longer than `max_input_tokens - 2` characters: one extra
+request per input, under 2 ms each on build 13368.
+
+`remote/llamacpp` `generate` and `document_extract` share the embedding
+tasks' error classifier. An image sent to a server started without
+`--mmproj`, media the server cannot decode or download, and a context
+overflow are now non-retryable `InferenceError`s carrying the server's
+message, where they used to be retryable `Unavailable`.
+
+`remote/llamacpp` has one retry and circuit-breaker rule for every task: an
+error counts against the breaker exactly when it is retryable (`Timeout`,
+`Unavailable`, `RateLimited`). A refused or dropped connection is now a
+retryable `Unavailable` instead of a non-retryable `ApiError`; HTTP 408 is
+`Timeout`; every other 4xx (including 413) is a non-retryable error that no
+longer counts against the breaker.
+
 `AudioInput::Pcm` with `channels > 1` sent to `remote/gemini` is now averaged
 to mono before it is wrapped in WAV. Before, stereo samples were written as
 mono at twice the length, so callers that worked around it by mixing down
@@ -68,18 +95,31 @@ meaning. One error message changed: a misplaced
   - Every block is checked against `modalities` before anything is sent
     (`CapabilityMismatch` naming the alias), as are empty inputs and audio
     MIME types other than WAV, MP3 and FLAC (`Config`).
-  - Overlong requests, media sent to a server without `--mmproj`, and media
-    bytes the server cannot decode are non-retryable `InferenceError`s and do
-    not trip the circuit breaker. llama-server reports the media cases as a
-    plain HTTP 500, so they are recognised by message.
+  - Overlong requests, media sent to a server without `--mmproj`, media
+    bytes the server cannot decode, and media URLs it cannot download are
+    non-retryable `InferenceError`s and do not trip the circuit breaker.
+    llama-server reports the media cases as a plain HTTP 500, so they are
+    recognised by message.
   - Video works on `llama-server` build 13368 (tested with an H.264 MP4) but
-    stays out of the default `modalities`; add `"video"` to opt in.
+    stays out of the default `modalities`, because a clip expands into
+    hundreds of tokens; add `"video"` to opt in.
+  - Audio MIME types `audio/vnd.wave`, `audio/x-mp3` and `audio/mpeg3` map
+    to WAV and MP3 as well. Media is base64-encoded chunk by chunk, after
+    every input has been checked.
 - **Matryoshka sizes and batching on `remote/llamacpp` `embed`.**
   `output_dimensions` cuts vectors to a shorter prefix and normalizes them
   again; `dimensions()` reports the cut width. `max_batch_inputs` (default
   8) splits a large call into chunks sent one at a time, in order, each
-  through the circuit breaker on its own, because the server's context is
-  shared by every input in a request. Both apply to `embed_multimodal` too.
+  through the circuit breaker on its own, so that each request finishes
+  inside `request_timeout_secs`. The server limits each input to
+  `min(--ubatch-size, --ctx-size / --parallel)` tokens, not the request:
+  256 inputs totalling 453k tokens went through one request on
+  `-c 2048 -ub 2048 --parallel 1`. Size it so that inputs per batch ×
+  longest input ÷ server tokens per second stays under
+  `request_timeout_secs` (on a 4-thread CPU, 8 inputs of about 2,000 tokens
+  took 52 s against the default 60 s). An error from a chunk names the
+  inputs it covered, and a wrong vector width names the caller's index.
+  Both apply to `embed_multimodal` too.
 - **`MultimodalBlock::Video` and `VideoInput`** (bytes or URL), with
   `MultimodalBlock::modality()`. `remote/gemini` sends video as `inline_data`
   or `file_data`; `remote/cohere` rejects it, as it does audio.
@@ -119,6 +159,40 @@ meaning. One error message changed: a misplaced
 
 ### Fixed
 
+- **`remote/llamacpp` context overflow opened the circuit breaker.**
+  llama-server build 13368 reports an input longer than one slot's context
+  (`--ctx-size` divided by `--parallel`) as HTTP 400
+  `exceed_context_size_error` "input (N tokens) is larger than the max
+  context size (M tokens)". It was not recognised, so it became an
+  `ApiError` that counted against the breaker, and after five such calls
+  valid requests got `Unavailable`. It is now a non-retryable
+  `InferenceError` naming `max_input_tokens`, `--ubatch-size`, `--ctx-size`
+  and `--parallel`, and the older message is still recognised.
+- **`remote/llamacpp` errors kept off the breaker inconsistently.** Only
+  `InferenceError` was kept off the circuit breaker, so a 400
+  `invalid_request_error` (a private or unresolvable media host, an unknown
+  content part type) or a 401 counted against it. One shared helper now
+  applies the same rule to `embed`, `embed_multimodal`, `rerank`,
+  `generate` and `document_extract`: only retryable errors count.
+- **`remote/llamacpp` "Failed to download image" lost its message.** A media
+  URL that answers 404 (image or video) is an HTTP 500 that became a
+  message-less, retryable `Unavailable`. It is now a non-retryable
+  `InferenceError` with the server's message.
+- **`remote/llamacpp` connection errors.** A refused connection was a
+  non-retryable `ApiError`; it is now a retryable `Unavailable` that counts
+  against the breaker, as a down server should. Timeouts stay `Timeout`.
+- **`remote/llamacpp` HTTP 413** names `max_batch_inputs` and the body-size
+  limit of a proxy in front of llama-server.
+- **`remote/llamacpp` `embed` skipped `/tokenize` for short texts.** A text of
+  at most `max_input_tokens - 2` characters was assumed to fit, which is
+  false under SentencePiece byte fallback (Gemma turns 10 Egyptian
+  hieroglyphs into 42 tokens), so it was rejected instead of truncated and
+  the error blamed `max_input_tokens`. Every text is now tokenized.
+- **`remote/llamacpp` `embed` truncation assumed a trailing special token.**
+  It always moved the last id to the end of the truncated sequence. The
+  trailing special tokens are now found by comparing `/tokenize` with and
+  without `add_special`, so a model that adds only a leading token keeps
+  its leading ids alone.
 - **Stereo PCM sent to Gemini.** The WAV encoder, now shared by
   `remote/gemini` and `remote/llamacpp`, averages interleaved channels to
   mono instead of writing them as mono samples at the wrong length.
@@ -151,6 +225,13 @@ meaning. One error message changed: a misplaced
   guide, the Gemini and Cohere references, `TESTING.md` and
   `docs/TEST_MATRIX.md` (EmbeddingGemma 2, with a macOS run recorded) are updated.
 - The design is in `docs/proposals/llamacpp-multimodal-embedding.md`.
+- `remote/llamacpp` batching docs (module docs, option schema, reference page
+  and RFC) no longer claim the server's context is shared by every input in
+  a request; they give the per-input limit `min(--ubatch-size,
+  --ctx-size / --parallel)`, the `max_batch_inputs` sizing rule against
+  `request_timeout_secs`, and the measurements behind it. The EmbeddingGemma
+  2 server commands name the real `unsloth` files and were run on build
+  13368. The RFC's open decisions are marked resolved.
 - The kniv v8 design is in `docs/proposals/kniv-v8-support.md`; the NLP guide
   and the `local/onnx` reference cover v8.
 - kniv v8 docs: the NLP guide no longer lists `offset` and `rel_top` as

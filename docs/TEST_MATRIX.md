@@ -326,7 +326,8 @@ runs are recorded.
 
 | Platform | Server | Model | Date | Commit | Result |
 |---|---|---|---|---|---|
-| macOS arm64, Metal | `llama-server` b13368 (Homebrew), `--mmproj mmproj-BF16.gguf`, plus a text-only server | EmbeddingGemma 2 Q8_0 (`unsloth/embeddinggemma-2-GGUF`) | 2026-12-20 | 24f98bd + live-test fixes | pass, including video and the no-mmproj rejection; `test_llamacpp_remote_embedding` also passes against the same model |
+| macOS arm64, Metal | `llama-server` b13368 (Homebrew), `--mmproj mmproj-BF16.gguf`, plus a text-only server | EmbeddingGemma 2 Q8_0 (`unsloth/embeddinggemma-2-GGUF`) | 2026-12-20 | 0cb2860 | pass, including video and the no-mmproj rejection; `test_llamacpp_remote_embedding` also passes against the same model |
+| macOS arm64, Metal | `llama-server` b13368 (Homebrew), the documented `-c 8192 -b 8192 -ub 8192 --parallel 1` commands, with and without `--mmproj mmproj-BF16.gguf` | EmbeddingGemma 2 Q8_0 (`unsloth/embeddinggemma-2-GGUF`) | 2026-12-20 | 528a04b | pass, including WAV bytes, video, the no-mmproj rejection, and hieroglyph truncation in `test_llamacpp_remote_embedding` (`LLAMACPP_MAX_INPUT_TOKENS=2048`); also passes on `-c 8192 -b 2048 -ub 2048` |
 | Linux x86_64, CPU | `llama-server` b11457 or later, `--mmproj` | EmbeddingGemma 2 Q8_0 | | | not run yet |
 
 ## Not covered
