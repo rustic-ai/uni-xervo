@@ -52,7 +52,8 @@ scripts/acceptance.sh cpu --only ocr,hybrid-bge-m3   # a subset
   rerun alone.
 - **Model manifest:** the commit each Hugging Face repository in the cache
   resolved to. Set those as an alias's `revision` to reproduce a run.
-- **Requirements:** network on the first run, no API keys. Models download
+- **Requirements:** network on the first run, no API keys. On Linux, the
+  mold linker (see [DEVELOPMENT.md](DEVELOPMENT.md#prerequisites)). Models download
   into `.uni_cache` at the repository root (`UNI_CACHE_DIR` overrides it),
   not into each crate directory: a Hugging Face cache inside a crate breaks
   `cargo publish` (see `RELEASE.md`). A suite whose tool is missing, such as
@@ -169,7 +170,15 @@ export VERTEX_AI_PROJECT="your-gcp-project-id"
 | **Gemini** | `test_gemini_remote_embedding` | embedding-001 | `GEMINI_API_KEY` | `provider-gemini` |
 | **Vertex AI** | `test_vertexai_remote_embedding` | text-embedding-005 | `VERTEX_AI_TOKEN` + `VERTEX_AI_PROJECT` | `provider-vertexai` |
 | **llama.cpp** | `test_llamacpp_remote_embedding` | `LLAMACPP_EMBED_MODEL` (default bge-small-en-v1.5) | none; needs `LLAMACPP_BASE_URL` of a running `llama-server` (`LLAMACPP_EMBED_DIMENSIONS`, `LLAMACPP_MAX_INPUT_TOKENS` optional) | `provider-llamacpp` |
-| **llama.cpp** | `test_llamacpp_remote_multimodal_embedding` | `LLAMACPP_MM_MODEL` (default embeddinggemma-2) | none; needs `LLAMACPP_MM_BASE_URL` of a `llama-server` serving EmbeddingGemma 2 with `--mmproj` (`LLAMACPP_MM_DIMENSIONS` optional, default 768) | `provider-llamacpp` |
+| **llama.cpp** | `test_llamacpp_remote_multimodal_embedding` | `LLAMACPP_MM_MODEL` (default embeddinggemma-2) | none; needs `LLAMACPP_MM_BASE_URL` of a `llama-server` serving EmbeddingGemma 2 with `--mmproj` (`LLAMACPP_MM_DIMENSIONS` optional, default 768), with `ffmpeg` and `ffprobe` on the server's `PATH` for the video case | `provider-llamacpp` |
+
+`llama-server` decodes video by running `ffprobe` and `ffmpeg`. Without them
+on its `PATH` a video input fails with "Failed to load image or audio file",
+while images and audio still work. Linux distributions package them
+(`apt install ffmpeg`); the official Windows builds of llama.cpp do not
+include them, so install a build linked from
+[ffmpeg.org's download page](https://ffmpeg.org/download.html) and put its
+`bin` directory on `PATH` before starting the server.
 
 ### Remote Generation Providers
 

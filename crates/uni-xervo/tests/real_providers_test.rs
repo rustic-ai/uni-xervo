@@ -2231,6 +2231,10 @@ async fn test_llamacpp_generation() {
 /// `LLAMACPP_MM_DIMENSIONS` (default 768) are optional.
 ///
 /// Video is checked too, through an alias that opts in with `modalities`.
+/// The server decodes it with `ffprobe` and `ffmpeg`, so both must be on the
+/// server's `PATH` (`apt install ffmpeg` on Linux; the official Windows
+/// llama.cpp builds do not include them), or the video case fails with
+/// "Failed to load image or audio file".
 /// Set `LLAMACPP_MM_TEXT_ONLY_BASE_URL` to a second server running the same
 /// model without `--mmproj` to check that it rejects an image permanently
 /// rather than as an outage.

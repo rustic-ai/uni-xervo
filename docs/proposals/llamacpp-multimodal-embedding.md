@@ -75,7 +75,7 @@ Verified against the llama.cpp sources and model pages listed in §12. Items mar
 | Context | 8,192 tokens per input. The limit applies to each input, not the request: every input must fit `min(--ubatch-size, --ctx-size / --parallel)` tokens, and a request may carry any number of them (measured on b13368, §9a). The model guides recommend `--parallel 1`, which gives one slot the whole context. |
 | Formats | Images: jpeg, png, gif, bmp, tga, pnm; webp needs ffmpeg. Audio: mp3, wav, flac. Video: an H.264 MP4 decodes on b13368; other containers not tested. |
 | Audio | Works (a 17-second speech clip ranked correctly against captions), but the server logs it as experimental. |
-| Video | Supported by the model and confirmed through llama-server b13368 (§9a). |
+| Video | Supported by the model and confirmed through llama-server b13368 (§9a). The server decodes video by running `ffprobe` and `ffmpeg`, which must be on its `PATH`: without them it logs "failed to launch ffprobe" and rejects the clip as undecodable ("Failed to load image or audio file"), while images and audio still work (seen on b13549, Linux and Windows). Linux packages them (`apt install ffmpeg`); the official Windows builds of llama.cpp do not include them. |
 | One model per process | `--embeddings` makes a process embedding-only. Chat needs a second process, or router mode (`--models-preset`); whether router mode can mix an embedding-only and a chat preset is *unverified*. |
 | Legacy route | `POST /embedding` with `image_data` returns 200 and a text-only vector, silently dropping the image. This design never uses that route. |
 

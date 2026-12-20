@@ -6,6 +6,10 @@ This document covers local development workflows for `uni-xervo`.
 
 - Rust toolchain `1.95+`
 - `cargo fmt`
+- Linux: the [mold](https://github.com/rui314/mold) linker (`apt install
+  mold`, `dnf install mold`). `.cargo/config.toml` links every Linux build
+  with `-fuse-ld=mold`, so without it the build fails at the first link; the
+  file explains why.
 - Optional: `cargo-nextest`
 - Optional (website docs): Python + Poetry
 

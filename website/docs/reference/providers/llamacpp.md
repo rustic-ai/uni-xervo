@@ -93,7 +93,10 @@ empty, and audio must have one of the MIME types above (both `Config`). What a
 server accepts depends on how it was started, so `modalities` is set per alias.
 `video` works (tested on `llama-server` build 13368 with an H.264 MP4) but is
 not in the default, because a clip expands into hundreds of tokens (669 for a
-2 s 160×120 clip): add it to `modalities` once the server is sized for it. A
+2 s 160×120 clip): add it to `modalities` once the server is sized for it.
+The server decodes video with `ffprobe` and `ffmpeg`, which must be on its
+`PATH`; without them every clip is rejected as undecodable while images and
+audio still work. A
 server started without `--mmproj` rejects any media part, and media bytes it
 cannot decode or a media URL it cannot download are rejected too; each comes
 back as a non-retryable `InferenceError` with the server's message that does
@@ -305,6 +308,12 @@ Both files come from
 [`unsloth/embeddinggemma-2-GGUF`](https://huggingface.co/unsloth/embeddinggemma-2-GGUF).
 These commands were run against this provider on `llama-server` build 13368
 (macOS arm64).
+
+For video, `ffprobe` and `ffmpeg` must be on the server's `PATH`. On Linux
+install them from the distribution (`apt install ffmpeg`). The official
+Windows builds of llama.cpp do not include them: install a build linked from
+[ffmpeg.org's download page](https://ffmpeg.org/download.html) and add its
+`bin` directory to `PATH` before starting `llama-server`.
 
 Task prefixes (`task: search result | query: …`) are not added by the
 provider; callers prepend them.
