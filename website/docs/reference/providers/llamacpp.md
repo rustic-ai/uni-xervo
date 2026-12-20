@@ -69,13 +69,17 @@ model this is built for. Each `MultimodalInput` becomes one
 | `Image(Url)` | `{"type": "image_url", "image_url": {"url": u}}`; the server fetches only public addresses unless started with `--media-allow-private-urls` |
 | `Audio(Bytes)` | `{"type": "input_audio", "input_audio": {"data": <base64>, "format": f}}`, `f` from the MIME type: `audio/wav`, `audio/x-wav`, `audio/wave` → `wav`; `audio/mpeg`, `audio/mp3` → `mp3`; `audio/flac`, `audio/x-flac` → `flac` |
 | `Audio(Pcm)` | encoded to 16-bit mono WAV (channels averaged), then as above |
-| `Video(Bytes)` / `Video(Url)` | `{"type": "input_video", "input_video": {"url": …}}`; not yet tested against a server |
+| `Video(Bytes)` / `Video(Url)` | `{"type": "input_video", "input_video": {"url": …}}`; tested with an H.264 MP4 on `llama-server` build 13368 |
 
 Before any request is sent, every block's modality must be in the alias's
 `modalities` (otherwise `CapabilityMismatch` naming the alias), no input may be
 empty, and audio must have one of the MIME types above (both `Config`). What a
 server accepts depends on how it was started, so `modalities` is set per alias.
-`video` is not in the default until it has been tested through `llama-server`.
+`video` is not in the default: add it to `modalities` for a server that decodes
+video (tested on `llama-server` build 13368 with an H.264 MP4). A server started
+without `--mmproj` rejects any media part, and media bytes it cannot decode are
+rejected too; both come back as a non-retryable `InferenceError` that does not
+count against the circuit breaker.
 
 There is no token pre-pass, for the same reason as for `generate`: the tokens
 an image or clip expands into come from the projector. An overlong request

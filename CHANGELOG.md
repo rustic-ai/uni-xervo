@@ -35,10 +35,12 @@ option changes meaning. One error message changed: a misplaced
   - Every block is checked against `modalities` before anything is sent
     (`CapabilityMismatch` naming the alias), as are empty inputs and audio
     MIME types other than WAV, MP3 and FLAC (`Config`).
-  - Overlong requests and media a server without `--mmproj` rejects stay
-    non-retryable `InferenceError`s and do not trip the circuit breaker.
-  - The video part shape is not yet confirmed against a server, so `video`
-    is not in the default `modalities`.
+  - Overlong requests, media sent to a server without `--mmproj`, and media
+    bytes the server cannot decode are non-retryable `InferenceError`s and do
+    not trip the circuit breaker. llama-server reports the media cases as a
+    plain HTTP 500, so they are recognised by message.
+  - Video works on `llama-server` build 13368 (tested with an H.264 MP4) but
+    stays out of the default `modalities`; add `"video"` to opt in.
 - **Matryoshka sizes and batching on `remote/llamacpp` `embed`.**
   `output_dimensions` cuts vectors to a shorter prefix and normalizes them
   again; `dimensions()` reports the cut width. `max_batch_inputs` (default
@@ -50,8 +52,9 @@ option changes meaning. One error message changed: a misplaced
   or `file_data`; `remote/cohere` rejects it, as it does audio.
 - A live test, `test_llamacpp_remote_multimodal_embedding`, gated on
   `LLAMACPP_MM_BASE_URL`: text parity between `embed` and `embed_multimodal`
-  (cosine at least 0.9999), cross-modal ranking, audio, Matryoshka sizes and
-  an overlong input.
+  (cosine at least 0.9999), cross-modal ranking, audio, video, Matryoshka
+  sizes and an overlong input, plus a no-`--mmproj` rejection check when
+  `LLAMACPP_MM_TEXT_ONLY_BASE_URL` is set.
 
 ### Fixed
 

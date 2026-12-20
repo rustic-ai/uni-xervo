@@ -318,13 +318,15 @@ alias's `revision` to one of these to reproduce a run.
 Not part of `scripts/acceptance.sh`: the provider talks to a `llama-server`
 started outside the matrix. `test_llamacpp_remote_multimodal_embedding` in
 `real_providers_test.rs` covers it (text parity between `embed` and
-`embed_multimodal`, cross-modal ranking, audio, Matryoshka sizes, an overlong
-input); `LLAMACPP_MM_BASE_URL` points it at the server. Rows are added here as
+`embed_multimodal`, cross-modal ranking, audio, video, Matryoshka sizes, an
+overlong input); `LLAMACPP_MM_BASE_URL` points it at the server, and
+`LLAMACPP_MM_TEXT_ONLY_BASE_URL` at a second one without `--mmproj` for the
+rejection check. Rows are added here as
 runs are recorded.
 
 | Platform | Server | Model | Date | Commit | Result |
 |---|---|---|---|---|---|
-| macOS arm64, CPU | `llama-server` b11457 or later, `--mmproj` | EmbeddingGemma 2 Q8_0 | | | not run yet |
+| macOS arm64, Metal | `llama-server` b13368 (Homebrew), `--mmproj mmproj-BF16.gguf`, plus a text-only server | EmbeddingGemma 2 Q8_0 (`unsloth/embeddinggemma-2-GGUF`) | 2026-12-20 | 24f98bd + live-test fixes | pass, including video and the no-mmproj rejection; `test_llamacpp_remote_embedding` also passes against the same model |
 | Linux x86_64, CPU | `llama-server` b11457 or later, `--mmproj` | EmbeddingGemma 2 Q8_0 | | | not run yet |
 
 ## Not covered

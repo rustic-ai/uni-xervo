@@ -2174,6 +2174,11 @@ async fn test_llamacpp_generation() {
 /// -p uni-xervo --test real_providers_test test_llamacpp_remote_multimodal -- --ignored`.
 /// `LLAMACPP_MM_MODEL` (default "embeddinggemma-2") and
 /// `LLAMACPP_MM_DIMENSIONS` (default 768) are optional.
+///
+/// Video is checked too, through an alias that opts in with `modalities`.
+/// Set `LLAMACPP_MM_TEXT_ONLY_BASE_URL` to a second server running the same
+/// model without `--mmproj` to check that it rejects an image permanently
+/// rather than as an outage.
 #[tokio::test]
 #[ignore]
 async fn test_llamacpp_remote_multimodal_embedding() {
@@ -2187,7 +2192,9 @@ async fn test_llamacpp_remote_multimodal_embedding() {
     {
         use uni_xervo::error::RuntimeError;
         use uni_xervo::provider::llamacpp::RemoteLlamaCppProvider;
-        use uni_xervo::traits::{AudioInput, ImageInput, MultimodalBlock, MultimodalInput};
+        use uni_xervo::traits::{
+            AudioInput, ImageInput, MultimodalBlock, MultimodalInput, VideoInput,
+        };
 
         let model_id =
             env::var("LLAMACPP_MM_MODEL").unwrap_or_else(|_| "embeddinggemma-2".to_string());
@@ -2220,6 +2227,9 @@ async fn test_llamacpp_remote_multimodal_embedding() {
         text_opts["max_input_tokens"] = serde_json::json!(8192);
         let mut small_opts = shared.clone();
         small_opts["output_dimensions"] = serde_json::json!(256);
+        let mut video_opts = shared.clone();
+        video_opts["modalities"] = serde_json::json!(["text", "image", "audio", "video"]);
+        let text_only_url = env::var("LLAMACPP_MM_TEXT_ONLY_BASE_URL").ok();
 
         let runtime = ModelRuntime::builder()
             .register_provider(RemoteLlamaCppProvider::new())
@@ -2227,6 +2237,18 @@ async fn test_llamacpp_remote_multimodal_embedding() {
                 spec("embed/eg2", ModelTask::Embed, text_opts),
                 spec("embed-mm/eg2", ModelTask::EmbedMultimodal, shared.clone()),
                 spec("embed-mm/eg2-256", ModelTask::EmbedMultimodal, small_opts),
+                spec("embed-mm/eg2-video", ModelTask::EmbedMultimodal, video_opts),
+                spec(
+                    "embed-mm/text-only",
+                    ModelTask::EmbedMultimodal,
+                    serde_json::json!({
+                        "base_url": text_only_url
+                            .clone()
+                            .unwrap_or_else(|| "http://127.0.0.1:9".to_string()),
+                        "embedding_dimensions": dims,
+                        "request_timeout_secs": 300
+                    }),
+                ),
             ])
             .build()
             .await
@@ -2336,6 +2358,46 @@ async fn test_llamacpp_remote_multimodal_embedding() {
             .expect("256 embedding");
         assert_eq!(cut.vectors[0].len(), 256);
         assert!((unit(&cut.vectors[0]) - 1.0).abs() < 1e-4);
+
+        // --- video ----------------------------------------------------------
+        let video_model = runtime
+            .multimodal_embedder("embed-mm/eg2-video")
+            .await
+            .expect("video alias");
+        let clip = std::fs::read(format!(
+            "{}/tests/fixtures/video/testsrc-2s.mp4",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .expect("read video fixture");
+        let video = video_model
+            .embed(vec![one(MultimodalBlock::Video(VideoInput::Bytes {
+                data: clip,
+                media_type: "video/mp4".into(),
+            }))])
+            .await
+            .expect("video embedding");
+        assert_eq!(video.vectors[0].len(), dims as usize);
+        assert!((unit(&video.vectors[0]) - 1.0).abs() < 1e-3);
+
+        // --- server without --mmproj ----------------------------------------
+        if text_only_url.is_some() {
+            let text_only = runtime
+                .multimodal_embedder("embed-mm/text-only")
+                .await
+                .expect("text-only alias");
+            let red = solid_bmp(16, 16, [220, 20, 20]);
+            let err = text_only
+                .embed(vec![one(MultimodalBlock::Image(ImageInput::Bytes {
+                    data: red,
+                    media_type: "image/bmp".into(),
+                }))])
+                .await
+                .expect_err("a server without --mmproj must reject an image");
+            assert!(matches!(err, RuntimeError::InferenceError(_)), "{err:?}");
+            assert!(!err.is_retryable(), "{err:?}");
+        } else {
+            eprintln!("Skipping no-mmproj check - LLAMACPP_MM_TEXT_ONLY_BASE_URL not set");
+        }
 
         // --- overlong input -------------------------------------------------
         let long: String = (0..40_000)

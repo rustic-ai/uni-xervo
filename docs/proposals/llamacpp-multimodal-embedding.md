@@ -65,14 +65,14 @@ Verified against the llama.cpp sources and model pages listed in §12. Items mar
 |---|---|
 | EmbeddingGemma 2 architecture | `gemma-embedding2`, PR #30054, merged 2026-10-06; text, vision and audio. Older builds fail with `unknown model architecture: 'gemma-embedding2'`. Build b11457 is reported working. |
 | Mixed input on `/v1/embeddings` | PR #29556, merged 2026-09-28. Each input is `{"content": [parts]}` and yields one vector. Parts sent bare, without the `content` wrapper, are rejected with HTTP 400. |
-| Part types | `text`; `image_url` with a `data:` URI or a public http(s) URL; `input_audio` as `{"data": <base64>, "format": "wav"}`; `input_video` (*unverified* shape). |
-| Batch shape | `{"input": [{"content": [...]}, {"content": [...]}]}`. Plain strings may sit beside content objects in the same array (*unverified*). |
+| Part types | `text`; `image_url` with a `data:` URI or a public http(s) URL; `input_audio` as `{"data": <base64>, "format": "wav"}`; `input_video` as `{"url": <data: URI or URL>}` (confirmed on b13368; `{"data", "format"}` and `video_url` are accepted too). |
+| Batch shape | `{"input": [{"content": [...]}, {"content": [...]}]}`. Plain strings may sit beside content objects in the same array (confirmed on b13368). |
 | Server flags | `--embeddings --pooling mean`; `--mmproj <file>` for image, audio and video (not needed for text); `-ub` at least as long as the longest input. BF16 or Q8 weights only: FP16 gives NaN or degraded vectors. |
 | Normalization | Done by the server (`--embd-normalize`, default 2, Euclidean). |
 | Matryoshka | No request field. The client keeps the first N values and normalizes again. |
 | Task prefixes | No server option. The client prepends them. |
 | Context | 8,192 tokens shared across every input in one request. The model guides recommend `--parallel 1`. |
-| Formats | Images: jpeg, png, gif, bmp, tga, pnm; webp needs ffmpeg. Audio: mp3, wav, flac. Video: whatever ffmpeg reads (*unverified*). |
+| Formats | Images: jpeg, png, gif, bmp, tga, pnm; webp needs ffmpeg. Audio: mp3, wav, flac. Video: an H.264 MP4 decodes on b13368; other containers not tested. |
 | Audio | Works (a 17-second speech clip ranked correctly against captions), but the server logs it as experimental. |
 | Video | Supported by the model; **untested** through llama-server by anyone we found. |
 | One model per process | `--embeddings` makes a process embedding-only. Chat needs a second process, or router mode (`--models-preset`); whether router mode can mix an embedding-only and a chat preset is *unverified*. |
@@ -195,7 +195,7 @@ they differ, the fix lands before release, not as a note in the docs.
 | Block modality not in `modalities` | `CapabilityMismatch` | not called |
 | Unmapped audio MIME type, empty input | `Config` | not called |
 | Server rejects length | `InferenceError` naming `-ub` and `--ctx-size` | not counted |
-| Server rejects the media (for example no `--mmproj`) | `InferenceError` via the existing `NotSupported` branch, if the server's message matches it; confirmed in phase 0 | not counted |
+| Server rejects the media (no `--mmproj`: HTTP 500 "image input is not supported - hint: … provide the mmproj"; undecodable bytes: HTTP 500 "Failed to load image or audio file", both on b13368) | `InferenceError`, matched by message since the status is a plain 500 | not counted |
 | Wrong vector width | `ApiError` naming `embedding_dimensions` (existing `validate_dimensions`) | counted |
 | 5xx, timeout, connection | `Unavailable`, `Timeout` (existing mapping) | counted |
 
@@ -339,6 +339,28 @@ client and prefixes are out of scope. What is unknown is whether gmlx accepts th
 `{"content": [...]}` wrapper. If it does, this provider works against gmlx with
 no extra code. If it does not, the one change is an option choosing the input
 shape, decided in phase 0 rather than designed for now.
+
+## 9a. Phase 0 results (2026-12-20)
+
+Recorded against `llama-server` build 13368 (Homebrew, macOS arm64) with
+EmbeddingGemma 2 Q8_0 and `mmproj-BF16.gguf` from `unsloth/embeddinggemma-2-GGUF`,
+on one server with `--mmproj` and one without. gmlx was not tested.
+
+| Request | Result |
+|---|---|
+| Plain string; `{"content": [{"type": "text"}]}` | 200, 768 dimensions, same token count |
+| Plain string beside an image content object in one `input` array | 200, two vectors |
+| Image on the server without `--mmproj` | HTTP 500, `server_error`, "image input is not supported - hint: if this is unexpected, you may need to provide the mmproj" |
+| `input_video` with `{"url": data:video/mp4;base64,…}`, a 2 s 160×120 H.264 clip | 200, 768 dimensions, 669 prompt tokens |
+| Same clip as `input_video {"data", "format": "mp4"}` and as `video_url` | 200, identical token count |
+| Media bytes the server cannot decode | HTTP 500, `server_error`, "Failed to load image or audio file" |
+| Unknown part type | HTTP 400, `invalid_request_error`, "unsupported content[].type" |
+| 40 000-word input with `-ub 2048` | HTTP 500, `server_error`, "input (121062 tokens) is too large to process. increase the physical batch size (current batch size: 2048)" |
+
+Both media rejections are plain 500s that the first implementation mapped to
+`Unavailable`, so they were retried and counted against the breaker. They are
+now classified by message as permanent `InferenceError`s. Router mode and gmlx
+remain unverified.
 
 ## 10. Phasing
 
