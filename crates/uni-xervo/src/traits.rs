@@ -232,7 +232,11 @@ pub enum MessageRole {
 }
 
 /// Image data that can be passed as part of a [`ContentBlock`].
+///
+/// `#[non_exhaustive]`: a `match` on it outside this crate needs a wildcard
+/// arm, so a new input shape is not a breaking change.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub enum ImageInput {
     /// Raw image bytes with a MIME type (e.g. `"image/png"`).
     Bytes { data: Vec<u8>, media_type: String },

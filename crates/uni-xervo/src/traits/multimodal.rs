@@ -125,7 +125,11 @@ mod tests {
 /// raw container bytes for HTTP handlers, and pre-decoded PCM for in-process
 /// audio capture. Local-file ingest is the caller's responsibility — uni-xervo
 /// providers do not perform file I/O, matching the [`ImageInput`] design.
+///
+/// `#[non_exhaustive]`: a `match` on it outside this crate needs a wildcard
+/// arm, so a new input shape is not a breaking change.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub enum AudioInput {
     /// Raw container bytes (e.g. WAV, MP3, FLAC). The provider decides how to
     /// decode based on `media_type`.
@@ -150,7 +154,11 @@ pub enum AudioInput {
 ///
 /// As with images and audio, providers do no file I/O: the caller loads the
 /// bytes.
+///
+/// `#[non_exhaustive]`: a `match` on it outside this crate needs a wildcard
+/// arm, so a new input shape is not a breaking change.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub enum VideoInput {
     /// Raw container bytes (for example MP4) with a MIME type such as
     /// `"video/mp4"`.
