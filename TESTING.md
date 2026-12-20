@@ -37,6 +37,10 @@ scripts/acceptance.sh cpu --only ocr,hybrid-bge-m3   # a subset
     reference on both xlarge releases (pinned to the goldens' revision; exact
     when `ORT_DYLIB_PATH` names the goldens' own ONNX Runtime library, see
     `crates/uni-xervo/tests/fixtures/kniv-v7/README.md`);
+  - kniv v8 on `kniv-v8-tiny-en`: `v8.1.1` at `q8e` and `fp32`, compared
+    decision for decision with the upstream `kniv` CLI's output (see
+    `crates/uni-xervo/tests/fixtures/kniv-v8/README.md`), plus the `v8.0`
+    synthesised-manifest path and the concurrency check;
   - PP-OCR detection and recognition, and PDF to OCR;
   - execution-provider reporting, including a real registration skip when
     `ORT_DYLIB_PATH` names an ONNX Runtime library;

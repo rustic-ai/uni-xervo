@@ -133,6 +133,9 @@ pdf-to-ocr|uni-xervo-pdf||pdf_to_ocr_expensive_test|--ignored|-
 nlp-kniv-v7|uni-xervo|provider-onnx,+accel|local_onnx_nlp_v7_golden_expensive_test||-
 nlp-kniv-v7-deberta|uni-xervo|provider-onnx,+accel|local_onnx_nlp_v7_golden_expensive_test|@KNIV_V7_FIXTURE_TAG=deberta-int8|-
 nlp-kniv-v7-exact|uni-xervo|provider-onnx-dynamic|local_onnx_nlp_v7_golden_expensive_test|rust_pipeline|env:ORT_DYLIB_PATH
+nlp-kniv-v8|uni-xervo|provider-onnx|local_onnx_nlp_v8_expensive_test||-
+nlp-kniv-v8-fp32|uni-xervo|provider-onnx|local_onnx_nlp_v8_expensive_test|@KNIV_V8_VARIANT=fp32|-
+nlp-kniv-v8.0|uni-xervo|provider-onnx|local_onnx_nlp_v8_expensive_test|@KNIV_V8_REVISION=v8.0|-
 ep-reporting|uni-xervo|provider-onnx,+accel|local_onnx_ep_reporting_test||-
 ep-skip-dynamic|uni-xervo|provider-onnx-dynamic|onnx_ep_attached_dynamic_test||env:ORT_DYLIB_PATH
 coreml-inference|uni-xervo|provider-onnx,gpu-metal|gpu_metal_inference_test|--ignored|target:coreml
