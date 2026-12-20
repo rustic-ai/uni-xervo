@@ -160,16 +160,11 @@ pub(super) fn overrides(
     };
     let verifier = o.verifier.as_ref().map(|v| match v {
         NlpVerifierOverride::Off => VerifierOverride::Enabled(false),
-        NlpVerifierOverride::Patch {
-            threshold,
-            floor,
-            veto,
-            open_threshold,
-        } => VerifierOverride::Set(VerifierPatch {
-            threshold: threshold.map(f64::from),
-            floor: floor.map(f64::from),
-            veto: veto.map(f64::from),
-            open_threshold: open_threshold.map(f64::from),
+        NlpVerifierOverride::Patch(p) => VerifierOverride::Set(VerifierPatch {
+            threshold: p.threshold.map(f64::from),
+            floor: p.floor.map(f64::from),
+            veto: p.veto.map(f64::from),
+            open_threshold: p.open_threshold.map(f64::from),
             ..Default::default()
         }),
     });
@@ -189,7 +184,7 @@ pub(super) fn overrides(
 mod tests {
     use super::super::vendor::core::manifest::WordPool;
     use super::*;
-    use crate::traits::{ExtractionSchema, Turn};
+    use crate::traits::{ExtractionSchema, NlpVerifierPatch, Turn};
 
     fn limits() -> Limits {
         Limits {
@@ -372,12 +367,11 @@ mod tests {
         assert_eq!(k.trim_articles, Some(false));
 
         let o = NlpCalibrationOverrides {
-            verifier: Some(NlpVerifierOverride::Patch {
-                threshold: Some(0.5),
-                floor: None,
-                veto: Some(0.0),
-                open_threshold: None,
-            }),
+            verifier: Some(NlpVerifierOverride::patch(
+                NlpVerifierPatch::default()
+                    .with_threshold(0.5)
+                    .with_veto(0.0),
+            )),
             drop_proforms: Some("off".into()),
             span_boost: Some(Some(1.5)),
             ..Default::default()

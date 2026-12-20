@@ -34,8 +34,8 @@ pub use multivector::{MultiVectorEmbedResult, MultiVectorEmbeddingModel};
 pub use nlp::{
     DepLink, ExtractionSchema, FactModality, FactPolarity, LabelSpec, NerEntity, NlpCalibration,
     NlpCalibrationOverrides, NlpEntity, NlpFact, NlpLabelMaps, NlpModel, NlpRequest, NlpResult,
-    NlpSentence, NlpTasks, NlpToken, NlpVerifierOverride, NlpWindow, SpeechAct, SrlFrame, SrlRole,
-    Turn, WindowFrame, WindowSentence, WordAnalysis, WordSpan,
+    NlpSentence, NlpTasks, NlpToken, NlpVerifierOverride, NlpVerifierPatch, NlpWindow, SpeechAct,
+    SrlFrame, SrlRole, Turn, WindowFrame, WindowSentence, WordAnalysis, WordSpan,
 };
 pub use sparse::{SparseEmbedResult, SparseEmbeddingModel, SparseVector};
 

@@ -747,24 +747,84 @@ pub struct NlpCalibrationOverrides {
 
 /// Per-request settings of the kniv v8 fact verifier, for
 /// [`NlpCalibrationOverrides::verifier`].
+///
+/// ```
+/// use uni_xervo::traits::{NlpVerifierOverride, NlpVerifierPatch};
+/// let strict = NlpVerifierOverride::patch(NlpVerifierPatch::default().with_threshold(0.7));
+/// let off = NlpVerifierOverride::Off;
+/// # let _ = (strict, off);
+/// ```
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum NlpVerifierOverride {
     /// No verifier for this request: every fact is decided on its margin.
     Off,
     /// Replace the settings that are `Some`, keeping the release's for the
-    /// rest.
-    Patch {
-        /// Keep a fact whose verifier probability is at least this.
-        threshold: Option<f32>,
-        /// Candidates with a margin below `-floor` are not verified.
-        floor: Option<f32>,
-        /// Veto calibrated relations in prose below this probability (`0`:
-        /// off).
-        veto: Option<f32>,
-        /// Keep open facts whose verifier probability is at least this.
-        open_threshold: Option<f32>,
-    },
+    /// rest. Build one with [`NlpVerifierOverride::patch`]; match it as
+    /// `Patch(p, ..)`.
+    #[non_exhaustive]
+    Patch(NlpVerifierPatch),
+}
+
+impl NlpVerifierOverride {
+    /// Replace the verifier settings `patch` sets.
+    #[must_use]
+    pub fn patch(patch: NlpVerifierPatch) -> Self {
+        Self::Patch(patch)
+    }
+}
+
+impl From<NlpVerifierPatch> for NlpVerifierOverride {
+    fn from(patch: NlpVerifierPatch) -> Self {
+        Self::Patch(patch)
+    }
+}
+
+/// The kniv v8 verifier settings a request replaces; unset ones keep the
+/// release's value. Start from [`Default`] and chain the `with_*` setters,
+/// so later releases can add settings without breaking callers.
+#[derive(Debug, Clone, Default, PartialEq)]
+#[non_exhaustive]
+pub struct NlpVerifierPatch {
+    /// Keep a fact whose verifier probability is at least this.
+    pub threshold: Option<f32>,
+    /// Candidates with a margin below `-floor` are not verified.
+    pub floor: Option<f32>,
+    /// Veto calibrated relations in prose below this probability (`0`:
+    /// off).
+    pub veto: Option<f32>,
+    /// Keep open facts whose verifier probability is at least this.
+    pub open_threshold: Option<f32>,
+}
+
+impl NlpVerifierPatch {
+    /// Set [`threshold`](Self::threshold).
+    #[must_use]
+    pub fn with_threshold(mut self, threshold: f32) -> Self {
+        self.threshold = Some(threshold);
+        self
+    }
+
+    /// Set [`floor`](Self::floor).
+    #[must_use]
+    pub fn with_floor(mut self, floor: f32) -> Self {
+        self.floor = Some(floor);
+        self
+    }
+
+    /// Set [`veto`](Self::veto).
+    #[must_use]
+    pub fn with_veto(mut self, veto: f32) -> Self {
+        self.veto = Some(veto);
+        self
+    }
+
+    /// Set [`open_threshold`](Self::open_threshold).
+    #[must_use]
+    pub fn with_open_threshold(mut self, open_threshold: f32) -> Self {
+        self.open_threshold = Some(open_threshold);
+        self
+    }
 }
 
 impl NlpCalibrationOverrides {
