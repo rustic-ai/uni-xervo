@@ -24,8 +24,20 @@ Usage:
 
 `--out` gets `cases.jsonl` (the inputs, one per line), one `<id>.json` per
 case without its per-word `tokens` (not compared, and most of the bytes),
-and `provenance.json` (CLI version, model, revision, precision, platform). Documents with the same schema go to the CLI in one run, since
-the CLI takes its schema from files.
+and `provenance.json` (CLI version, model, revision, precision, platform
+and, on x86_64 Linux, the CPU's instruction-set class `cpu_class`).
+Documents with the same schema go to the CLI in one run, since the CLI
+takes its schema from files.
+
+The precision directory itself holds the darwin-arm64 goldens. Goldens for
+another platform go in a subdirectory named for it, for example on an
+x86_64 Linux machine:
+
+    python3 scripts/gen-kniv-v8-goldens.py ... --variant q8e,int8,fp16 \\
+        --out crates/uni-xervo/tests/fixtures/kniv-v8/tiny-v8.1.1/q8e/linux-x86_64
+
+The test picks a set by the architecture and `cpu_class` in its
+`provenance.json` (see the fixtures README).
 """
 from __future__ import annotations
 
@@ -46,6 +58,39 @@ CASES = [
     "r-attr-0", "r-attr-1", "r-attr-2", "r-attr-3",
     "c-open-0", "c-open-1", "c-open-mixed",
 ]
+
+
+def cpu_class() -> str | None:
+    """The x86_64 class ONNX Runtime's INT8 kernels run on, or None.
+
+    The same names as `tests/common/cpu_class.rs`: `amx`, `avx512vnni`,
+    `avx512`, `avxvnni`, `avx2` or `x86_64`. Read from `/proc/cpuinfo`, so
+    only on Linux; None on other architectures, and on x86_64 elsewhere,
+    where the golden test then does not compare exactly.
+    """
+    if platform.machine().lower() not in ("x86_64", "amd64"):
+        return None
+    try:
+        text = Path("/proc/cpuinfo").read_text()
+    except OSError:
+        print("warning: no /proc/cpuinfo; provenance gets no cpu_class", file=sys.stderr)
+        return None
+    flags: set[str] = set()
+    for line in text.splitlines():
+        if line.startswith("flags"):
+            flags = set(line.split(":", 1)[1].split())
+            break
+    if "amx_int8" in flags and "avx512_vnni" in flags:
+        return "amx"
+    for flag, name in (
+        ("avx512_vnni", "avx512vnni"),
+        ("avx512bw", "avx512"),
+        ("avx_vnni", "avxvnni"),
+        ("avx2", "avx2"),
+    ):
+        if flag in flags:
+            return name
+    return "x86_64"
 
 
 def main() -> int:
@@ -131,7 +176,7 @@ def main() -> int:
     version = subprocess.run(
         [args.kniv, "--version"], capture_output=True, text=True, check=True
     ).stdout.strip()
-    (out / "provenance.json").write_text(json.dumps({
+    prov = {
         "generator": "scripts/gen-kniv-v8-goldens.py",
         "kniv_cli": version,
         "repo": args.model,
@@ -139,7 +184,11 @@ def main() -> int:
         "variant": args.variant,
         "platform": f"{sys.platform}-{platform.machine()}",
         "intra_op_threads": 1,
-    }, indent=2, sort_keys=True) + "\n")
+    }
+    cls = cpu_class()
+    if cls:
+        prov["cpu_class"] = cls
+    (out / "provenance.json").write_text(json.dumps(prov, indent=2, sort_keys=True) + "\n")
     print(f"wrote {len(cases)} cases to {out}")
     return 0
 

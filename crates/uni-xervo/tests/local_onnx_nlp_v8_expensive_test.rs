@@ -28,12 +28,22 @@
 //! each at the vendored commit (see that directory's README). The golden
 //! test loads the same release through this crate and compares decisions:
 //! entities by type and span, facts (as a multiset) by head, relation, tail,
-//! polarity and modality. Margins are compared within [`MARGIN_EPS`]. On the
-//! platform the goldens were recorded on every decision must match; elsewhere
-//! [`mismatch_budget`] allows a decision or so to flip near a threshold,
-//! since the CPU's kernels move scores. The default release must have
-//! goldens: the test fails without them, and skips only for a release named
-//! by `KNIV_V8_MODEL` or `KNIV_V8_REVISION` that has none.
+//! polarity and modality. The default release must have goldens: the test
+//! fails without them, and skips only for a release named by `KNIV_V8_MODEL`
+//! or `KNIV_V8_REVISION` that has none.
+//!
+//! A precision directory holds the darwin-arm64 goldens, and a subdirectory
+//! per other platform its own (`q8e/linux-x86_64/`), since INT8 kernels
+//! differ by CPU. [`select_goldens`] picks the set recorded on this CPU: the
+//! same architecture and, on x86_64, the same instruction-set class
+//! (`cpu_class` in `provenance.json`, see `common/cpu_class.rs`). The OS
+//! does not matter: Windows on the CPU the linux-x86_64 set was recorded on
+//! matches it exactly. On such a set, with the bundled runtime, the
+//! comparison is exact: every decision matches and margins agree within
+//! [`MARGIN_EPS`]. Otherwise it is tolerant against the closest set (this
+//! CPU's own set on a dynamically loaded runtime, else the darwin-arm64 set):
+//! margins within [`TOLERANT_MARGIN_EPS`] and [`mismatch_budget`] decisions
+//! may differ.
 //!
 //! # Offline
 //!
@@ -57,34 +67,38 @@ use uni_xervo::traits::{
 
 const DEFAULT_MODEL: &str = "dragonscale-ai/kniv-v8-tiny-en";
 const DEFAULT_REVISION: &str = "v8.1.1";
-/// Margin difference allowed between this crate and the upstream CLI.
+/// Margin difference allowed between this crate and the upstream CLI on
+/// goldens recorded on this CPU.
 const MARGIN_EPS: f64 = 0.05;
+/// Margin difference allowed in the tolerant comparison. Another CPU's INT8
+/// kernels move `q8e` margins further than [`MARGIN_EPS`] while the decisions
+/// hold: by up to 0.38 between darwin-arm64 and an x86_64 CPU with AMX (10 of
+/// 249 decisions beyond 0.05), where `fp32` matches exactly. Margins beyond
+/// [`MARGIN_EPS`] are printed either way.
+const TOLERANT_MARGIN_EPS: f64 = 0.5;
 
-/// Whether this is the platform and runtime the goldens were recorded on:
-/// darwin-arm64 (`provenance.json`) with the bundled ONNX Runtime 1.31
-/// (`ort` 2.0.0-rc.15). A dynamically loaded runtime may be another version.
-const RECORDING_PLATFORM: bool = cfg!(all(
-    target_os = "macos",
-    target_arch = "aarch64",
-    not(feature = "provider-onnx-dynamic")
-));
+/// Whether this crate's runtime is the one the goldens ran on: kniv's own,
+/// the bundled ONNX Runtime 1.31 (`ort` 2.0.0-rc.15). A dynamically loaded
+/// runtime may be another version or build.
+const BUNDLED_RUNTIME: bool = cfg!(not(feature = "provider-onnx-dynamic"));
+
+#[path = "common/cpu_class.rs"]
+mod cpu_class;
 
 /// Decisions allowed to differ out of `compared`.
 ///
-/// On the recording platform none: both golden sets match exactly there
-/// (0 of 249 at `q8e`, 0 of 253 at `fp32`, facts counted as a multiset), and the runtime is kniv's own,
-/// so any difference is a bug in this crate's wrapper. Elsewhere, another
-/// CPU's kernels can move a score near a threshold and flip one decision,
-/// which also moves the facts that depend on it, so allow 0.5% of the
-/// decisions, at least one: one decision for these sets. That is still
-/// far below what a real defect changes (a wrong window, offset or override
-/// moves tens of decisions).
-fn mismatch_budget(compared: usize) -> usize {
-    if RECORDING_PLATFORM {
-        0
-    } else {
-        (compared / 200).max(1)
-    }
+/// Exact: none. Every golden set matches exactly on the CPU class it was
+/// recorded on (darwin-arm64: 0 of 249 at `q8e`, 0 of 253 at `fp32`;
+/// linux-x86_64 with AMX: 0 of 248 at `q8e`, on Linux and on Windows; facts
+/// counted as a multiset), and the runtime is kniv's own, so any difference
+/// is a bug in this crate's wrapper. Tolerant: another CPU's kernels can move
+/// a score near a threshold and flip one decision, which also moves the facts
+/// that depend on it, so allow 0.5% of the decisions, at least one: one
+/// decision for these sets (measured: an x86_64 CPU with AMX against the
+/// darwin-arm64 set, 1 of 249). That is still far below what a real defect
+/// changes (a wrong window, offset or override moves tens of decisions).
+fn mismatch_budget(compared: usize, exact: bool) -> usize {
+    if exact { 0 } else { (compared / 200).max(1) }
 }
 
 fn should_run() -> bool {
@@ -466,6 +480,8 @@ async fn concurrent_requests_equal_sequential_ones() {
 
 // --- goldens ------------------------------------------------------------------
 
+/// The release's golden directory for the current variant: the darwin-arm64
+/// set, with any other platform's set in a subdirectory.
 fn golden_dir() -> PathBuf {
     let release = model_id()
         .rsplit('/')
@@ -482,6 +498,69 @@ fn golden_dir() -> PathBuf {
         .join("tests/fixtures/kniv-v8")
         .join(format!("{release}-{}", revision().unwrap_or_default()))
         .join(precision)
+}
+
+/// One golden set: a directory with `cases.jsonl`, the outputs and
+/// `provenance.json`.
+#[derive(Debug)]
+struct GoldenSet {
+    dir: PathBuf,
+    /// `platform` from `provenance.json`, Python's
+    /// `f"{sys.platform}-{platform.machine()}"`, such as `linux-x86_64`.
+    platform: String,
+    /// `cpu_class` from `provenance.json`, recorded on x86_64.
+    cpu_class: Option<String>,
+}
+
+impl GoldenSet {
+    fn read(dir: &Path) -> Option<GoldenSet> {
+        let bytes = std::fs::read(dir.join("provenance.json")).ok()?;
+        let v: Value = serde_json::from_slice(&bytes).expect("parse provenance.json");
+        Some(GoldenSet {
+            dir: dir.to_path_buf(),
+            platform: v["platform"]
+                .as_str()
+                .expect("provenance.json has no 'platform'")
+                .to_string(),
+            cpu_class: v["cpu_class"].as_str().map(str::to_string),
+        })
+    }
+
+    /// Whether the set was recorded on a CPU like this one: the same
+    /// architecture and the same [`cpu_class::cpu_class`] (both `None` off
+    /// x86_64). An x86_64 set without a class matches no CPU.
+    fn recorded_on_this_cpu(&self) -> bool {
+        let arch = match self.platform.rsplit('-').next().unwrap_or_default() {
+            "arm64" | "aarch64" => "aarch64",
+            "AMD64" | "x86_64" => "x86_64",
+            other => other,
+        };
+        arch == env::consts::ARCH && self.cpu_class.as_deref() == cpu_class::cpu_class()
+    }
+}
+
+/// The golden set to compare against, and whether to compare exactly.
+///
+/// Among the sets in [`golden_dir`] and its subdirectories, the one recorded
+/// on this CPU (see [`GoldenSet::recorded_on_this_cpu`]); exact when this
+/// crate runs the bundled runtime. Without one, the darwin-arm64 set in
+/// [`golden_dir`] itself, tolerant. `None` when there are no goldens.
+fn select_goldens() -> Option<(GoldenSet, bool)> {
+    let base = golden_dir();
+    let mut sets: Vec<GoldenSet> = GoldenSet::read(&base).into_iter().collect();
+    if let Ok(entries) = std::fs::read_dir(&base) {
+        let mut dirs: Vec<PathBuf> = entries
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| p.is_dir())
+            .collect();
+        dirs.sort();
+        sets.extend(dirs.iter().filter_map(|d| GoldenSet::read(d)));
+    }
+    if let Some(i) = sets.iter().position(GoldenSet::recorded_on_this_cpu) {
+        return Some((sets.swap_remove(i), BUNDLED_RUNTIME));
+    }
+    let base_set = sets.into_iter().find(|s| s.dir == base)?;
+    Some((base_set, false))
 }
 
 /// A fact's decision, by entity text rather than id: ids depend on order.
@@ -542,9 +621,8 @@ fn fact_counts(facts: &[(String, f64)]) -> BTreeMap<&str, usize> {
 #[tokio::test]
 async fn decisions_match_the_upstream_cli() {
     require_expensive!();
-    let dir = golden_dir();
-    let cases = dir.join("cases.jsonl");
-    if !cases.is_file() {
+    let Some((set, exact)) = select_goldens().filter(|(s, _)| s.dir.join("cases.jsonl").is_file())
+    else {
         // The default release ships goldens: missing ones are a broken
         // checkout, not a reason to pass. Only a release picked by the
         // environment may have none.
@@ -553,11 +631,30 @@ async fn decisions_match_the_upstream_cli() {
         assert!(
             other_release,
             "no goldens at {} for the default release",
-            dir.display()
+            golden_dir().display()
         );
-        eprintln!("No goldens at {}; skipping", dir.display());
+        eprintln!("Skipping test - no goldens at {}", golden_dir().display());
         return;
-    }
+    };
+    let dir = &set.dir;
+    let cases = dir.join("cases.jsonl");
+    let margin_eps = if exact {
+        MARGIN_EPS
+    } else {
+        TOLERANT_MARGIN_EPS
+    };
+    eprintln!(
+        "golden comparison: {} against the {}{} set at {} (this CPU: {} {})",
+        if exact { "exact" } else { "tolerant" },
+        set.platform,
+        set.cpu_class
+            .as_deref()
+            .map(|c| format!(" {c}"))
+            .unwrap_or_default(),
+        dir.display(),
+        env::consts::ARCH,
+        cpu_class::cpu_class().unwrap_or("-"),
+    );
     // the goldens ran on one intra-op thread
     let model = load(serde_json::json!({ "intra_op_num_threads": 1 })).await;
     let mut compared = 0usize;
@@ -666,17 +763,18 @@ async fn decisions_match_the_upstream_cli() {
             for (w, g) in margins(&wf, k).iter().zip(margins(&gf, k)) {
                 if (w - g).abs() > MARGIN_EPS {
                     eprintln!("{id}: margin of {k}: {w} vs {g}");
+                }
+                if (w - g).abs() > margin_eps {
                     differ += 1;
                 }
             }
         }
     }
-    let budget = mismatch_budget(compared);
+    let budget = mismatch_budget(compared, exact);
     eprintln!("compared {compared} decisions, {differ} differ (budget {budget})");
     assert!(compared > 0, "no decisions compared");
     assert!(
         differ <= budget,
-        "{differ} of {compared} decisions differ (budget {budget}, recording platform: \
-         {RECORDING_PLATFORM})"
+        "{differ} of {compared} decisions differ (budget {budget}, exact: {exact})"
     );
 }
