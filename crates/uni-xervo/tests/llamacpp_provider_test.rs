@@ -1976,21 +1976,28 @@ async fn an_overlong_multimodal_request_is_not_retryable_and_names_the_server_fl
 #[tokio::test]
 async fn media_rejected_by_a_server_without_mmproj_is_not_retryable() {
     let server = MockLlamaServer::start().await;
+    // The body llama-server build 13368 sends for an image part when it was
+    // started without `--mmproj`.
     server.on_embeddings(|_| RouteResponse::Json {
-        status: 501,
+        status: 500,
         body: llama_error(
-            501,
-            "This server does not support multimodal input. Start it with `--mmproj`",
-            "not_supported_error",
+            500,
+            "image input is not supported - hint: if this is unexpected, you may need to provide the mmproj",
+            "server_error",
         ),
     });
     let model = mm_embedder(&server).await;
-    let err = model
-        .embed(vec![mm(vec![png()])])
-        .await
-        .expect_err("must fail");
-    assert!(matches!(err, RuntimeError::InferenceError(_)), "{err:?}");
-    assert!(err.to_string().contains("--mmproj"), "{err}");
+    for _ in 0..6 {
+        let err = model
+            .embed(vec![mm(vec![png()])])
+            .await
+            .expect_err("must fail");
+        assert!(matches!(err, RuntimeError::InferenceError(_)), "{err:?}");
+        assert!(!err.is_retryable(), "{err:?}");
+        assert!(err.to_string().contains("mmproj"), "{err}");
+    }
+    // Not retried, and the breaker stays closed: every call reached the server.
+    assert_eq!(server.requests_to("/v1/embeddings").len(), 6);
 }
 
 #[tokio::test]

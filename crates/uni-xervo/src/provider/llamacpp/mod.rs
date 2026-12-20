@@ -383,8 +383,14 @@ pub(crate) enum LlamaCppErrorKind {
     ExceedsContext,
     /// The endpoint exists but this server process was not started with the
     /// flag that enables it — `/rerank` without `--reranking`, for instance.
-    /// HTTP 501 in current builds.
+    /// HTTP 501 in current builds. Also an image, audio or video part sent to
+    /// a server started without `--mmproj`, which current builds answer with
+    /// HTTP 500 "image input is not supported".
     NotSupported,
+    /// A media part the server could not decode (corrupt bytes, or a format
+    /// its decoder lacks): HTTP 500 "Failed to load image or audio file" in
+    /// current builds. The same bytes fail every time.
+    MediaRejected,
     /// Anything else.
     Other,
 }
@@ -414,8 +420,13 @@ pub(crate) fn classify_error_body(body: &str) -> (LlamaCppErrorKind, String) {
         || lower.contains("exceeds the available context size")
     {
         LlamaCppErrorKind::ExceedsContext
-    } else if err_type == "not_supported_error" || lower.contains("does not support") {
+    } else if err_type == "not_supported_error"
+        || lower.contains("does not support")
+        || lower.contains("input is not supported")
+    {
         LlamaCppErrorKind::NotSupported
+    } else if lower.contains("failed to load image or audio") {
+        LlamaCppErrorKind::MediaRejected
     } else {
         LlamaCppErrorKind::Other
     };
@@ -461,6 +472,10 @@ pub(crate) fn map_llamacpp_status(
         }
         LlamaCppErrorKind::NotSupported => RuntimeError::InferenceError(format!(
             "llama.cpp server rejected the request: {}",
+            message
+        )),
+        LlamaCppErrorKind::MediaRejected => RuntimeError::InferenceError(format!(
+            "llama.cpp server could not decode a media input: {}",
             message
         )),
         LlamaCppErrorKind::Other => match status {
@@ -887,6 +902,31 @@ mod tests {
         assert!(!e.is_retryable(), "{e:?}");
         // The server's own advice is the useful part, so keep it.
         assert!(e.to_string().contains("--reranking"), "{e}");
+    }
+
+    /// Bodies recorded from llama-server build 13368: media sent to a server
+    /// without `--mmproj`, and media it cannot decode. Both are permanent, so
+    /// neither may be retried or count against the breaker.
+    #[test]
+    fn media_rejections_are_not_retryable() {
+        let no_mmproj = r#"{"error":{"code":500,"message":"image input is not supported - hint: if this is unexpected, you may need to provide the mmproj","type":"server_error"}}"#;
+        assert_eq!(
+            classify_error_body(no_mmproj).0,
+            LlamaCppErrorKind::NotSupported
+        );
+        let e = map_llamacpp_status(500, no_mmproj, None);
+        assert!(matches!(e, RuntimeError::InferenceError(_)), "{e:?}");
+        assert!(!e.is_retryable(), "{e:?}");
+        assert!(e.to_string().contains("mmproj"), "{e}");
+
+        let undecodable = r#"{"error":{"code":500,"message":"Failed to load image or audio file","type":"server_error"}}"#;
+        assert_eq!(
+            classify_error_body(undecodable).0,
+            LlamaCppErrorKind::MediaRejected
+        );
+        let e = map_llamacpp_status(500, undecodable, None);
+        assert!(matches!(e, RuntimeError::InferenceError(_)), "{e:?}");
+        assert!(!e.is_retryable(), "{e:?}");
     }
 
     #[test]
