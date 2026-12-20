@@ -15,7 +15,7 @@ A single ONNX-Runtime-backed provider that dispatches by `task`:
 - **`embed`** — dense text embeddings via `EmbeddingModel` (replaces the retired `local/fastembed` provider as of 0.8.0; the same alias strings still resolve).
 - **`embed_image`** — ViT-style image embedders (SigLIP-2, CLIP, OpenCLIP)
   via `ImageEmbeddingModel`. New in 0.13.0.
-- **`nlp`** — structured NLP via `NlpModel`, serving two generations of the
+- **`nlp`** — structured NLP via `NlpModel`, serving three generations of the
   kniv family. `dragonscale-ai/kniv-deberta-nlp-base-en-xsmall` is the v1
   cascade (POS / NER / DEP / SRL / dialog-act CLS in one forward pass);
   `dragonscale-ai/kniv-v7-xlarge-u-en` and `-d-en` are kniv v7 (eight graphs
@@ -23,7 +23,8 @@ A single ONNX-Runtime-backed provider that dispatches by `task`:
   coreference, caller-supplied entity types and relations with polarity,
   modality, holder and time). New in 0.13.0; result surface extended in
   0.14.0 (merged entities, full dialog-act distribution, word alignment,
-  exposed label vocabularies) and in 0.19.0 (kniv v7). See the
+  exposed label vocabularies), in 0.19.0 (kniv v7) and in 0.21.0 (kniv v8,
+  `dragonscale-ai/kniv-v8-*-en`, on a vendored copy of kniv's runtime). See the
   [Structured NLP guide](../../guides/nlp.md).
 - **`ocr`** — text recognition (CRNN + CTC) via `OcrModel`, with an
   **optional DBNet detection stage** for full-page OCR. Recognition is new
@@ -136,11 +137,13 @@ exposed (see `model.available_heads()`). Models without a hybrid preset return a
 
 ### NLP-only keys (`task = nlp`)
 
-Shared by both kniv generations:
+Shared by the kniv generations:
 
-- `tokenizer_path` (string, default `"tokenizer.json"`).
-- `generation` (string, `"v1"` or `"v7"`) — pins the generation instead of
-  inferring it. Inference: a repo is v1 when it serves no
+- `tokenizer_path` (string, default `"tokenizer.json"`; v1 and v7).
+- `generation` (string, `"v1"`, `"v7"` or `"v8"`) — pins the generation
+  instead of inferring it. Inference: a release with `kniv.json` or
+  `kniv_v8/__init__.py` (read from the revision's file listing for a repo) is
+  v8. Otherwise a repo is v1 when it serves no
   `onnx/onnx_meta.json`, or serves one that parses and carries neither of the
   v7 keys `graphs` and `word_pool`; otherwise it is v7. The contents decide
   rather than the filename, because some v1 cascade releases —
@@ -179,6 +182,24 @@ The two sets do not overlap, and mixing them is rejected at catalog
 registration — before any download. v7 takes no `max_seq_len`: its window is
 512 words and its subword budget comes from `onnx_meta.json` (1,024 for
 UltraBERT, 512 for DeBERTa).
+
+kniv v8 only (`variant` is shared with v7):
+
+- `variant` (string, default `"q8e,int8,fp16"`) — the precision chain; per
+  graph the first precision the release publishes is used. `"fp32"` for full
+  precision. Only the files the chain picks are downloaded.
+- `batch_windows` (bool, default `false`) — batch a document's windows per
+  graph call (v8.1 releases). The output is equal up to float reordering.
+- `verify_files` (bool, default `false`) — check every file's SHA-256 against
+  the manifest at load.
+- `max_concurrent` (integer, default: the CPU count, capped at 4) — requests
+  run at once per loaded model.
+- `label_cache_entries` (integer, default `256`) — label embedding cache size.
+
+v8 runs on the CPU only: `execution_providers` naming anything else is a
+`Config` error. Its graph optimisation level defaults to `all`. The v1 keys
+and v7's `calibration_path` and `label_bank_path` are rejected for v8, and
+the v8-only keys for a declared v1 or v7 model.
 
 `graph_optimization_level`, `intra_op_num_threads` and `inter_op_num_threads`
 apply here as on every task. Set `intra_op_num_threads` when the model runs
@@ -425,6 +446,23 @@ By task:
     "variant": "int8,fp16",
     "execution_providers": ["cpu"],
     "intra_op_num_threads": 8
+  }
+}
+```
+
+### NLP (kniv v8)
+
+```json
+{
+  "alias": "nlp/kniv-v8",
+  "task": "nlp",
+  "provider_id": "local/onnx",
+  "model_id": "dragonscale-ai/kniv-v8-small-en",
+  "revision": "v8.1.1",
+  "warmup": "background",
+  "options": {
+    "variant": "q8e,int8,fp16",
+    "intra_op_num_threads": 4
   }
 }
 ```
