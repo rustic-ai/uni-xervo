@@ -1,4 +1,5 @@
 {
+ "cpu_class": "avxvnni",
  "intra_op_threads": 1,
  "onnxruntime": "1.31.1",
  "onnxruntime_library": "libonnxruntime.so.1.31.1",

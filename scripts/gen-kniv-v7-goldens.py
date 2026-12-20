@@ -23,12 +23,14 @@ INT8 goldens, never against fp32 ones.
 
 `provenance.json` records what produced the files: the model repository and
 revision (the Rust test loads that revision), the ONNX Runtime version, a
-SHA-256 of the exact `libonnxruntime` that ran, and the platform. INT8
+SHA-256 of the exact `libonnxruntime` that ran, the platform and, on x86_64
+Linux, the CPU's instruction-set class (`cpu_class`). INT8
 results depend on the ONNX Runtime build: two builds can round some shapes
 differently and flip a decision that sits near a tie. The Rust test therefore
 requires an exact match only when it runs on the same library (through
-`provider-onnx-dynamic` with `ORT_DYLIB_PATH` naming it), and otherwise allows
-a small mismatch budget.
+`provider-onnx-dynamic` with `ORT_DYLIB_PATH` naming it) and, on x86_64, a
+CPU of the same class, since the library picks its INT8 kernels by
+instruction set; otherwise it allows a small mismatch budget.
 
 Sessions run on one intra-op thread (`--threads`) by default: INT8 graphs
 reduce in an order that depends on the thread partitioning, which moves fact
@@ -166,11 +168,44 @@ def pin_threads(threads: int) -> None:
     ort.InferenceSession = session
 
 
+def cpu_class() -> str | None:
+    """The x86_64 class ONNX Runtime's INT8 kernels run on, or None.
+
+    The same names as `tests/common/cpu_class.rs`: `amx`, `avx512vnni`,
+    `avx512`, `avxvnni`, `avx2` or `x86_64`. Read from `/proc/cpuinfo`, so
+    only on Linux; None on other architectures, and on x86_64 elsewhere,
+    where the golden test then does not compare exactly.
+    """
+    if platform.machine().lower() not in ("x86_64", "amd64"):
+        return None
+    try:
+        text = Path("/proc/cpuinfo").read_text()
+    except OSError:
+        print("warning: no /proc/cpuinfo; provenance gets no cpu_class", file=sys.stderr)
+        return None
+    flags: set[str] = set()
+    for line in text.splitlines():
+        if line.startswith("flags"):
+            flags = set(line.split(":", 1)[1].split())
+            break
+    if "amx_int8" in flags and "avx512_vnni" in flags:
+        return "amx"
+    for flag, name in (
+        ("avx512_vnni", "avx512vnni"),
+        ("avx512bw", "avx512"),
+        ("avx_vnni", "avxvnni"),
+        ("avx2", "avx2"),
+    ):
+        if flag in flags:
+            return name
+    return "x86_64"
+
+
 def provenance(args: argparse.Namespace) -> dict:
     import onnxruntime
 
     lib = ort_library()
-    return {
+    out = {
         "repo": args.repo,
         "revision": args.revision,
         "variant": args.variant or "fp32",
@@ -180,6 +215,10 @@ def provenance(args: argparse.Namespace) -> dict:
         "platform": f"{sys.platform}-{platform.machine()}",
         "intra_op_threads": args.threads,
     }
+    cls = cpu_class()
+    if cls:
+        out["cpu_class"] = cls
+    return out
 
 
 def main() -> int:

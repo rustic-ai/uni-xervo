@@ -48,9 +48,14 @@
 //! near a tie. So the golden comparison has two modes:
 //!
 //! - **exact**, when the library loaded through `ORT_DYLIB_PATH` is the one
-//!   in `provenance.json` (by SHA-256) and the model is the pinned revision:
-//!   every output must match. Measured: this port and the reference agree
-//!   bit for bit on the encoder outputs when they share a library.
+//!   in `provenance.json` (by SHA-256), the model is the pinned revision and,
+//!   on x86_64, the CPU is of the goldens' instruction-set class
+//!   (`cpu_class`, see `common/cpu_class.rs`): every output must match.
+//!   Measured: this port and the reference agree bit for bit on the encoder
+//!   outputs when they share a library and a CPU class. The library picks its
+//!   INT8 kernels by instruction set, so the same library differs elsewhere:
+//!   6 of 834 UltraBERT decisions on a CPU with AMX against the linux-x86_64
+//!   goldens, which an AVX-VNNI CPU without AVX-512 reproduces exactly.
 //! - **tolerant**, otherwise: structure (windows, tokens, sentences, word
 //!   counts) must still match exactly, since it does not depend on scores;
 //!   the discrete decisions may differ in at most [`MISMATCH_BUDGET`] of the
@@ -72,6 +77,9 @@ const FIXTURE_TAGS: [&str; 2] = ["ultrabert-int8", "deberta-int8"];
 const DEFAULT_FIXTURE_TAG: &str = "ultrabert-int8";
 /// The generator's record of what produced a tag's goldens.
 const PROVENANCE_FILE: &str = "provenance.json";
+
+#[path = "common/cpu_class.rs"]
+mod cpu_class;
 /// Margins are the one thing compared loosely, even in exact mode. The
 /// measured sources of slack:
 ///
@@ -163,6 +171,9 @@ struct Provenance {
     onnxruntime: String,
     library_sha256: String,
     platform: String,
+    /// The x86_64 instruction-set class of the CPU that reproduces the
+    /// goldens exactly; `None` off x86_64.
+    cpu_class: Option<String>,
     /// Intra-op threads per session; exact mode runs with the same count.
     intra_op_threads: u64,
 }
@@ -182,6 +193,7 @@ fn provenance() -> Provenance {
         onnxruntime: field("onnxruntime"),
         library_sha256: field("onnxruntime_library_sha256"),
         platform: field("platform"),
+        cpu_class: v["cpu_class"].as_str().map(str::to_string),
         intra_op_threads: v["intra_op_threads"]
             .as_u64()
             .expect("provenance.json has no 'intra_op_threads'"),
@@ -201,7 +213,7 @@ fn model_source() -> (String, Option<String>) {
 }
 
 /// The comparison mode, and why: exact only on the goldens' own ONNX Runtime
-/// library and model revision.
+/// library, model revision and, on x86_64, CPU class.
 fn comparison_mode(p: &Provenance) -> (bool, String) {
     if env::var_os("KNIV_V7_MODEL_DIR").is_some() {
         return (false, "KNIV_V7_MODEL_DIR replaces the pinned model".into());
@@ -224,6 +236,18 @@ fn comparison_mode(p: &Provenance) -> (bool, String) {
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect();
+    if sha == p.library_sha256 && p.cpu_class.as_deref() != cpu_class::cpu_class() {
+        return (
+            false,
+            format!(
+                "ORT_DYLIB_PATH is the goldens' library ({}), but it runs other INT8 kernels \
+                 on this CPU (class {}, goldens {})",
+                p.onnxruntime,
+                cpu_class::cpu_class().unwrap_or("-"),
+                p.cpu_class.as_deref().unwrap_or("not recorded"),
+            ),
+        );
+    }
     if sha == p.library_sha256 {
         (
             true,
