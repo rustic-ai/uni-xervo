@@ -4,6 +4,69 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-20
+
+### Upgrading from 0.20
+
+`MultimodalBlock` has a new `Video(VideoInput)` variant and is now
+`#[non_exhaustive]`, so a `match` on it outside this crate needs a wildcard
+arm. Adding the next modality will then not break anyone. `VideoInput` is
+exported from `uni_xervo::traits` and the prelude.
+
+`AudioInput::Pcm` with `channels > 1` sent to `remote/gemini` is now averaged
+to mono before it is wrapped in WAV. Before, stereo samples were written as
+mono at twice the length, so callers that worked around it by mixing down
+themselves can stop.
+
+No catalog that built under 0.20 fails to build under 0.21, and no existing
+option changes meaning. One error message changed: a misplaced
+`embedding_dimensions` on a `remote/llamacpp` alias now names both
+`'embed', 'embed_multimodal'`.
+
+### Added
+
+- **Multimodal embedding on `remote/llamacpp`.** `embed_multimodal` embeds
+  text, image, audio and video blocks through a `llama-server` with typed
+  content input on `/v1/embeddings`, for EmbeddingGemma 2 served with
+  `--mmproj`. One `{"content": [parts]}` element per input, one vector each.
+  - Options: `embedding_dimensions` (required), `output_dimensions`,
+    `modalities` (default `["text", "image", "audio"]`) and
+    `max_batch_inputs`.
+  - Every block is checked against `modalities` before anything is sent
+    (`CapabilityMismatch` naming the alias), as are empty inputs and audio
+    MIME types other than WAV, MP3 and FLAC (`Config`).
+  - Overlong requests and media a server without `--mmproj` rejects stay
+    non-retryable `InferenceError`s and do not trip the circuit breaker.
+  - The video part shape is not yet confirmed against a server, so `video`
+    is not in the default `modalities`.
+- **Matryoshka sizes and batching on `remote/llamacpp` `embed`.**
+  `output_dimensions` cuts vectors to a shorter prefix and normalizes them
+  again; `dimensions()` reports the cut width. `max_batch_inputs` (default
+  8) splits a large call into chunks sent one at a time, in order, each
+  through the circuit breaker on its own, because the server's context is
+  shared by every input in a request. Both apply to `embed_multimodal` too.
+- **`MultimodalBlock::Video` and `VideoInput`** (bytes or URL), with
+  `MultimodalBlock::modality()`. `remote/gemini` sends video as `inline_data`
+  or `file_data`; `remote/cohere` rejects it, as it does audio.
+- A live test, `test_llamacpp_remote_multimodal_embedding`, gated on
+  `LLAMACPP_MM_BASE_URL`: text parity between `embed` and `embed_multimodal`
+  (cosine at least 0.9999), cross-modal ranking, audio, Matryoshka sizes and
+  an overlong input.
+
+### Fixed
+
+- **Stereo PCM sent to Gemini.** The WAV encoder, now shared by
+  `remote/gemini` and `remote/llamacpp`, averages interleaved channels to
+  mono instead of writing them as mono samples at the wrong length.
+
+### Documentation
+
+- `remote/llamacpp` reference: `embed_multimodal`, the new options,
+  EmbeddingGemma 2 server setup and example aliases. The multimodal traits
+  guide, the Gemini and Cohere references, `TESTING.md` and
+  `docs/TEST_MATRIX.md` (EmbeddingGemma 2 rows, not run yet) are updated.
+- The design is in `docs/proposals/llamacpp-multimodal-embedding.md`.
+
 ## [0.20.0] - 2026-11-19
 
 ### Upgrading from 0.19
