@@ -1983,6 +1983,59 @@ async fn test_llamacpp_remote_embedding() {
             "long and short embeddings identical: {cos_short}"
         );
 
+        // Few characters, many tokens: under SentencePiece byte fallback
+        // (Gemma) each Egyptian hieroglyph is several tokens, so a text of
+        // fewer than `max_input_tokens` characters can still be too long. It
+        // must be truncated, not rejected: two such texts sharing their first
+        // `max_input_tokens` tokens then embed identically.
+        let glyphs = |n: usize| -> String {
+            (0..n)
+                .map(|i| char::from_u32(0x13000 + (i % 1000) as u32).unwrap())
+                .collect()
+        };
+        let n = (max_input_tokens as usize / 2).max(1);
+        let (shorter, longer) = (glyphs(n), glyphs(n + 64));
+        let root = base_url.trim_end_matches('/').trim_end_matches("/v1");
+        let mut tokenize = reqwest::Client::new()
+            .post(format!("{root}/tokenize"))
+            .json(&serde_json::json!({ "content": shorter, "add_special": true }));
+        if let Ok(key_env) = env::var("LLAMACPP_API_KEY_ENV")
+            && let Ok(key) = env::var(key_env)
+        {
+            tokenize = tokenize.bearer_auth(key);
+        }
+        let token_count = tokenize
+            .send()
+            .await
+            .expect("tokenize request")
+            .json::<serde_json::Value>()
+            .await
+            .expect("tokenize JSON")["tokens"]
+            .as_array()
+            .map(|t| t.len())
+            .unwrap_or(0);
+        if token_count > max_input_tokens as usize {
+            let glyph_vectors = model
+                .embed(&[shorter.as_str(), longer.as_str()])
+                .await
+                .expect("an overlong hieroglyph text must be truncated, not rejected");
+            let c: f32 = glyph_vectors.vectors[0]
+                .iter()
+                .zip(&glyph_vectors.vectors[1])
+                .map(|(a, b)| a * b)
+                .sum();
+            assert!(
+                c > 0.9999,
+                "{n} hieroglyphs ({token_count} tokens) were not truncated to \
+                 {max_input_tokens}: cosine {c}"
+            );
+        } else {
+            eprintln!(
+                "Skipping hieroglyph truncation - {n} hieroglyphs are only {token_count} \
+                 tokens for this model"
+            );
+        }
+
         println!("✓ llama.cpp remote embedding test passed");
     }
     #[cfg(not(feature = "provider-llamacpp"))]
@@ -2161,15 +2214,17 @@ async fn test_llamacpp_generation() {
 ///   and through `embed_multimodal` (`text` parts) must agree, cosine
 ///   ≥ 0.9999, or cross-modal search drifts with no error;
 /// - cross-modal ranking: each image ranks its own caption first;
-/// - audio: WAV bytes and stereo PCM are accepted, and stereo PCM gives the
-///   same vector as its mono mixdown;
+/// - audio: WAV bytes and PCM are accepted, the WAV bytes give the same
+///   vector as the PCM they encode, and stereo PCM gives the same vector as
+///   its mono mixdown;
 /// - Matryoshka: `output_dimensions` vectors are unit length and the size
 ///   `dimensions()` reports;
 /// - an overlong input is a non-retryable `InferenceError`.
 ///
 /// Start the server with, e.g.:
-/// `llama-server -m embeddinggemma-2-Q8_0.gguf --mmproj mmproj-embeddinggemma-2-Q8_0.gguf
+/// `llama-server -m embeddinggemma-2-Q8_0.gguf --mmproj mmproj-BF16.gguf
 /// --embeddings --pooling mean -c 8192 -b 8192 -ub 8192 --parallel 1 --port 8081`
+/// (both files from `unsloth/embeddinggemma-2-GGUF`)
 /// then `EXPENSIVE_TESTS=1 LLAMACPP_MM_BASE_URL=http://127.0.0.1:8081/v1 cargo test
 /// -p uni-xervo --test real_providers_test test_llamacpp_remote_multimodal -- --ignored`.
 /// `LLAMACPP_MM_MODEL` (default "embeddinggemma-2") and
@@ -2329,6 +2384,7 @@ async fn test_llamacpp_remote_multimodal_embedding() {
             .map(|n| (2.0 * std::f32::consts::PI * 440.0 * n as f32 / sr as f32).sin() * 0.5)
             .collect();
         let stereo: Vec<f32> = mono.iter().flat_map(|s| [*s, *s]).collect();
+        let wav = mono_wav_16bit(sr, &mono);
         let audio = mm_model
             .embed(vec![
                 one(MultimodalBlock::Audio(AudioInput::Pcm {
@@ -2341,6 +2397,10 @@ async fn test_llamacpp_remote_multimodal_embedding() {
                     channels: 2,
                     samples: stereo,
                 })),
+                one(MultimodalBlock::Audio(AudioInput::Bytes {
+                    data: wav,
+                    media_type: "audio/wav".into(),
+                })),
             ])
             .await
             .expect("audio embedding");
@@ -2349,6 +2409,8 @@ async fn test_llamacpp_remote_multimodal_embedding() {
         }
         let c = cosine(&audio.vectors[0], &audio.vectors[1]);
         assert!(c > 0.999, "stereo PCM drifted from its mono mixdown: {c}");
+        let c = cosine(&audio.vectors[0], &audio.vectors[2]);
+        assert!(c > 0.999, "WAV bytes drifted from the PCM they encode: {c}");
 
         // --- Matryoshka -----------------------------------------------------
         assert_eq!(small.dimensions(), 256);
@@ -2417,6 +2479,30 @@ async fn test_llamacpp_remote_multimodal_embedding() {
         let _ = base_url;
         eprintln!("Skipping - provider-llamacpp feature not enabled");
     }
+}
+
+/// A 16-bit PCM mono WAV file holding `samples` (each in -1.0..=1.0).
+#[allow(dead_code)]
+fn mono_wav_16bit(sample_rate: u32, samples: &[f32]) -> Vec<u8> {
+    let data_len = (samples.len() * 2) as u32;
+    let mut out = Vec::with_capacity(44 + data_len as usize);
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&(36 + data_len).to_le_bytes());
+    out.extend_from_slice(b"WAVEfmt ");
+    out.extend_from_slice(&16u32.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    out.extend_from_slice(&1u16.to_le_bytes()); // mono
+    out.extend_from_slice(&sample_rate.to_le_bytes());
+    out.extend_from_slice(&(sample_rate * 2).to_le_bytes());
+    out.extend_from_slice(&2u16.to_le_bytes());
+    out.extend_from_slice(&16u16.to_le_bytes());
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&data_len.to_le_bytes());
+    for s in samples {
+        let v = (s.clamp(-1.0, 1.0) * i16::MAX as f32) as i16;
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    out
 }
 
 /// A `w`×`h` 24-bit BMP of one colour, for image fixtures that need no
