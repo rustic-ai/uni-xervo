@@ -92,24 +92,52 @@ fn local_release_dir(model_id: &str) -> Option<PathBuf> {
 /// 2 and 3): `kniv.json` at the root, or the `kniv_v8` Python package.
 ///
 /// For a repository this reads the revision's file listing (one API
-/// request, cached for the process); a listing that cannot be fetched is
-/// "not v8", and the v7 and v1 rules decide.
-pub(super) async fn is_v8_release(spec: &ModelAliasSpec) -> bool {
+/// request, cached for the process), or the cached snapshot when the Hub is
+/// unreachable or `HF_HUB_OFFLINE` is set ([`fetch`]). A listing that can be
+/// neither fetched nor read from the cache is an error: a network failure
+/// never decides that a release is v7 or v1.
+pub(super) async fn is_v8_release(spec: &ModelAliasSpec) -> Result<bool> {
     if let Some(dir) = local_release_dir(&spec.model_id) {
-        return fetch::is_v8_dir(&dir);
+        return Ok(fetch::is_v8_dir(&dir));
     }
-    match fetch::listing(spec).await {
-        Ok(listing) => listing.is_v8(),
-        Err(e) => {
-            debug!(
-                alias = %spec.alias,
-                model_id = %spec.model_id,
-                cause = %e,
-                "No repository listing; kniv v8 detection falls back to the v7 and v1 rules"
-            );
-            false
+    Ok(fetch::listing(spec).await?.is_v8())
+}
+
+/// The v8 marker `spec`'s release carries, if any, for the v7 loader to
+/// refuse it: a v8.0 release ships a v7-shaped `onnx/onnx_meta.json` and
+/// every v7 graph name, so the v7 loader could otherwise load one.
+///
+/// A local directory is checked on disk. A repo is answered by this
+/// process's listing when detection fetched one, else by asking for the two
+/// marker files (a missing file is a cheap, cached 404). A marker that
+/// cannot be fetched counts as absent: the v7 loader then reports its own
+/// download errors.
+pub(super) async fn v8_marker(spec: &ModelAliasSpec) -> Option<&'static str> {
+    let present = |dir: &Path| {
+        [fetch::V8_PACKAGE, fetch::MANIFEST]
+            .into_iter()
+            .find(|m| dir.join(m).is_file())
+    };
+    if let Some(dir) = local_release_dir(&spec.model_id) {
+        return present(&dir);
+    }
+    if let Some(listing) = fetch::known_listing(spec) {
+        return match &listing.snapshot {
+            Some(dir) => present(dir),
+            None => [fetch::V8_PACKAGE, fetch::MANIFEST]
+                .into_iter()
+                .find(|m| listing.files.contains(*m)),
+        };
+    }
+    let dir = fetch::cache_dir(spec);
+    let repo = crate::hf::HfModelRepo::open(&dir, &spec.model_id, spec.revision.as_deref()).ok()?;
+    for m in [fetch::V8_PACKAGE, fetch::MANIFEST] {
+        match repo.get(m).await {
+            Ok(_) => return Some(m),
+            Err(e) => debug!(alias = %spec.alias, file = m, cause = %e, "no kniv v8 marker"),
         }
     }
+    None
 }
 
 /// The options a v8 alias reads, checked.
@@ -805,9 +833,9 @@ mod tests {
     async fn a_local_directory_is_detected_by_its_files() {
         let dir = tempfile::tempdir().unwrap();
         let s = spec(&dir.path().display().to_string(), serde_json::json!({}));
-        assert!(!is_v8_release(&s).await);
+        assert!(!is_v8_release(&s).await.unwrap());
         std::fs::write(dir.path().join("kniv.json"), "{}").unwrap();
-        assert!(is_v8_release(&s).await);
+        assert!(is_v8_release(&s).await.unwrap());
     }
 
     #[tokio::test]

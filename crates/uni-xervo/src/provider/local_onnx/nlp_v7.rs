@@ -86,6 +86,16 @@ const V1_ONLY_KEYS: [&str; 3] = ["onnx_path", "label_maps_path", "max_seq_len"];
 /// Option keys that imply v7 when no v8 marker is found. `variant` is shared
 /// with v8, so it implies v7 only for a release that is not v8.
 pub(super) const V7_ONLY_KEYS: [&str; 3] = ["variant", "calibration_path", "label_bank_path"];
+/// Option keys only v1 or v7 read, never v8: with one of them set, a repo
+/// is not probed for the v8 markers. A local directory is probed anyway (it
+/// costs a file check), so its v8 loader reports the misplaced key.
+const UNAMBIGUOUS_V1_V7_KEYS: [&str; 5] = [
+    "onnx_path",
+    "label_maps_path",
+    "max_seq_len",
+    "calibration_path",
+    "label_bank_path",
+];
 
 /// A local release directory, if `model_id` names one.
 ///
@@ -137,7 +147,9 @@ fn generation_from_meta(path: &Path) -> Generation {
 ///
 /// Priority: an explicit `generation` option; then the kniv v8 markers, a
 /// `kniv.json` or a `kniv_v8/__init__.py` in the release
-/// ([`super::nlp_v8::is_v8_release`], which reads a repo's file listing);
+/// ([`super::nlp_v8::is_v8_release`], which reads a repo's file listing,
+/// skipped for a repo when an option only v1 or v7 reads is set, and which
+/// fails rather than guess when neither the Hub nor the cache answers);
 /// then the v7 option keys; then the repo's own `onnx/onnx_meta.json`, by
 /// its contents rather than its name ([`generation_from_meta`]). The probes
 /// cost one cached API request and one cached HTTP request for a repo, and
@@ -156,7 +168,13 @@ pub(super) async fn detect_generation(spec: &ModelAliasSpec) -> Result<Generatio
         }
         None => {}
     }
-    if super::nlp_v8::is_v8_release(spec).await {
+    // A repo's v8 probe is a network request; options only v1 or v7 read
+    // answer without it. `variant` is not one of them: v8 reads it too.
+    let unambiguous = UNAMBIGUOUS_V1_V7_KEYS
+        .iter()
+        .any(|k| spec.options.get(*k).is_some());
+    let local = local_release_dir(&spec.model_id).is_some();
+    if (local || !unambiguous) && super::nlp_v8::is_v8_release(spec).await? {
         return Ok(Generation::V8);
     }
     if V7_ONLY_KEYS.iter().any(|k| spec.options.get(*k).is_some()) {
@@ -325,6 +343,14 @@ struct KnivV7Model {
 
 impl KnivV7Model {
     async fn load(spec: &ModelAliasSpec) -> Result<Self> {
+        if let Some(marker) = super::nlp_v8::v8_marker(spec).await {
+            return Err(RuntimeError::Config(format!(
+                "'{}' on alias '{}' is a kniv v8 release (it has '{marker}'); the kniv v7 \
+                 loader does not serve it. Remove the v7-only options and any \
+                 \"generation\": \"v7\", or set \"generation\": \"v8\"",
+                spec.model_id, spec.alias
+            )));
+        }
         for key in V1_ONLY_KEYS {
             if spec.options.get(key).is_some() {
                 return Err(RuntimeError::Config(format!(
@@ -690,10 +716,16 @@ mod tests {
         }
     }
 
+    /// On a local release with no v8 marker and no metadata, so no probe
+    /// reaches the network.
     #[tokio::test]
     async fn a_v7_only_option_implies_v7() {
+        let dir = release_dir(None);
         for key in V7_ONLY_KEYS {
-            let s = spec("whatever/repo", serde_json::json!({key: "int8,fp16"}));
+            let s = spec(
+                &dir.path().display().to_string(),
+                serde_json::json!({key: "int8,fp16"}),
+            );
             assert_eq!(
                 detect_generation(&s).await.unwrap(),
                 Generation::V7,
@@ -770,6 +802,66 @@ mod tests {
             serde_json::json!({"onnx_path": "onnx/cascade-int8.onnx", "label_maps_path": "label_maps.json"}),
         );
         assert_eq!(detect_generation(&s).await.unwrap(), Generation::V1);
+    }
+
+    /// A v8.0 release looks like v7 to the v7 loader (a v7-shaped
+    /// `onnx/onnx_meta.json`, every v7 graph name), so its v8 markers make
+    /// that loader refuse it.
+    #[tokio::test]
+    async fn the_v7_loader_refuses_a_v8_release() {
+        for marker in ["kniv_v8/__init__.py", "kniv.json"] {
+            let dir = release_dir(Some(V7_META));
+            let path = dir.path().join(marker);
+            std::fs::create_dir_all(path.parent().unwrap()).expect("mkdir");
+            std::fs::write(&path, "{}").expect("write");
+            let s = spec(
+                &dir.path().display().to_string(),
+                serde_json::json!({"generation": "v7"}),
+            );
+            let err = match KnivV7Model::load(&s).await {
+                Ok(_) => panic!("{marker}: a v8 release loaded as v7"),
+                Err(e) => e,
+            };
+            assert!(
+                matches!(err, RuntimeError::Config(ref m) if m.contains("kniv v8 release") && m.contains(marker)),
+                "{marker}: {err}"
+            );
+        }
+    }
+
+    /// An option only v1 or v7 reads skips a repo's v8 probe, so it answers
+    /// without a network request: `whatever/repo` does not exist, and its
+    /// listing is never asked for.
+    #[tokio::test]
+    async fn v1_and_v7_only_options_skip_the_v8_probe() {
+        for key in UNAMBIGUOUS_V1_V7_KEYS {
+            let value = if key == "max_seq_len" {
+                Value::from(128)
+            } else {
+                Value::from("x")
+            };
+            let s = spec(
+                "whatever/repo",
+                serde_json::json!({key: value, "cache_dir": "/nonexistent/uni-xervo-test"}),
+            );
+            assert!(
+                fetch_listing_is_skipped(&s).await,
+                "{key}: the v8 probe ran"
+            );
+        }
+    }
+
+    /// Whether detection decides `spec` without asking for the v8 listing:
+    /// the v7 keys answer at once, the v1 keys go on to the metadata fetch.
+    async fn fetch_listing_is_skipped(s: &ModelAliasSpec) -> bool {
+        let v7 = V7_ONLY_KEYS.iter().any(|k| s.options.get(*k).is_some());
+        let got = detect_generation(s).await;
+        if v7 {
+            matches!(got, Ok(Generation::V7))
+        } else {
+            // the metadata fetch fails (no such repo), which is the v1 path
+            matches!(got, Ok(Generation::V1))
+        }
     }
 
     #[tokio::test]

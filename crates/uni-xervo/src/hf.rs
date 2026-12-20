@@ -82,9 +82,33 @@ impl HfModelRepo {
     /// Fails only if the client itself cannot be built; nothing is contacted
     /// until a file is requested.
     pub(crate) fn open(cache_dir: &Path, model_id: &str, revision: Option<&str>) -> HFResult<Self> {
-        let client = HFClientBuilder::new()
-            .cache_dir(cache_dir.to_path_buf())
-            .build()?;
+        Self::open_with(cache_dir, model_id, revision, None)
+    }
+
+    /// [`Self::open`], with a request that fails transiently not retried:
+    /// for a caller that has a cached copy to fall back on, so an
+    /// unreachable Hub costs one failed request, not several seconds of
+    /// backoff.
+    #[allow(dead_code)] // Used only by providers with a cache fallback.
+    pub(crate) fn open_without_retries(
+        cache_dir: &Path,
+        model_id: &str,
+        revision: Option<&str>,
+    ) -> HFResult<Self> {
+        Self::open_with(cache_dir, model_id, revision, Some(0))
+    }
+
+    fn open_with(
+        cache_dir: &Path,
+        model_id: &str,
+        revision: Option<&str>,
+        retries: Option<usize>,
+    ) -> HFResult<Self> {
+        let mut builder = HFClientBuilder::new().cache_dir(cache_dir.to_path_buf());
+        if let Some(n) = retries {
+            builder = builder.retry_max_attempts(n);
+        }
+        let client = builder.build()?;
         if let Some(rev) = revision
             && !is_safe_revision(rev)
         {
