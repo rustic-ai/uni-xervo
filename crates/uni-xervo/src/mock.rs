@@ -646,6 +646,7 @@ impl NlpModel for MockNlpModel {
                 speech_acts: Vec::new(),
                 entities: Vec::new(),
                 windows: Vec::new(),
+                document: None,
             })
             .collect())
     }

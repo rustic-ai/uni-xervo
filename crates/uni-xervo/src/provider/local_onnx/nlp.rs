@@ -218,6 +218,12 @@ impl OnnxNlpModel {
 
     /// Run the cascade for one request, handling chunking and SRL multi-pass.
     fn analyze_one(&self, request: &NlpRequest<'_>) -> Result<NlpResult> {
+        if let Some(field) = request.calibration.and_then(|o| o.v8_only_field()) {
+            return Err(RuntimeError::Config(format!(
+                "Calibration override '{field}' is kniv v8 only; alias '{}' serves the kniv v1 cascade",
+                self.alias
+            )));
+        }
         // Single tokenization over the whole text — offsets returned are
         // absolute UTF-8 byte offsets in `request.text`, which keeps
         // NlpToken::{start,end} stable across any chunk slicing below.

@@ -114,6 +114,18 @@ pub struct NlpRequest<'a> {
     /// `None` uses the model's `calibration.json` as published, which is
     /// what the reported quality figures were measured with.
     pub calibration: Option<&'a NlpCalibrationOverrides>,
+    /// Fill [`NlpResult::document`] with the model's complete output.
+    ///
+    /// kniv v8 only; other models leave the field `None`. Off by default,
+    /// so large outputs nobody reads are not serialised.
+    pub document: bool,
+    /// The ISO date (`"2026-03-31"`) relative time expressions such as
+    /// "last quarter" resolve against, in the typed values of
+    /// [`NlpResult::document`].
+    ///
+    /// kniv v8 only. Without one, relative values are marked relative and
+    /// left unresolved.
+    pub reference_date: Option<&'a str>,
 }
 
 impl<'a> NlpRequest<'a> {
@@ -126,6 +138,8 @@ impl<'a> NlpRequest<'a> {
             turns: None,
             schema: None,
             calibration: None,
+            document: false,
+            reference_date: None,
         }
     }
 
@@ -138,6 +152,8 @@ impl<'a> NlpRequest<'a> {
             turns: Some(turns),
             schema: None,
             calibration: None,
+            document: false,
+            reference_date: None,
         }
     }
 
@@ -160,6 +176,20 @@ impl<'a> NlpRequest<'a> {
     #[must_use]
     pub fn with_calibration(mut self, calibration: &'a NlpCalibrationOverrides) -> Self {
         self.calibration = Some(calibration);
+        self
+    }
+
+    /// Ask for the model's complete output in [`NlpResult::document`].
+    #[must_use]
+    pub fn with_document(mut self, document: bool) -> Self {
+        self.document = document;
+        self
+    }
+
+    /// Set the ISO date relative time expressions resolve against.
+    #[must_use]
+    pub fn with_reference_date(mut self, reference_date: &'a str) -> Self {
+        self.reference_date = Some(reference_date);
         self
     }
 }
@@ -262,6 +292,17 @@ pub struct NlpResult {
     /// only read them keep working. Empty for models without a window
     /// pipeline.
     pub windows: Vec<NlpWindow>,
+    /// The model's complete output, for what the fields above cannot hold.
+    ///
+    /// kniv v8 fills it with kniv's output schema 1.0 as JSON when the
+    /// request sets [`NlpRequest::document`]: open facts, each fact's
+    /// verifier probability, evidence and source, typed values on
+    /// entities, warnings, and the model's name, version and precision.
+    /// `None` otherwise, and always for v1 and v7.
+    ///
+    /// The schema is versioned by kniv (`schema_version`); deserialise it
+    /// with kniv's own output types for typed access.
+    pub document: Option<serde_json::Value>,
 }
 
 /// One analysis window: a run of whole sentences of up to the model's word
@@ -687,6 +728,59 @@ pub struct NlpCalibrationOverrides {
     pub ent_o_bias: Option<f32>,
     /// Overrides [`NlpCalibration::entity_coref`].
     pub entity_coref: Option<String>,
+    /// Turns the fact verifier off for this request, or replaces some of its
+    /// settings. kniv v8 only.
+    pub verifier: Option<NlpVerifierOverride>,
+    /// Which pro-form entities are dropped: `"off"`, `"all"` or
+    /// `"spatial"`. kniv v8 only.
+    pub drop_proforms: Option<String>,
+    /// The margin boost for proposed entity spans; `Some(None)` turns it
+    /// off. kniv v8 only.
+    pub span_boost: Option<Option<f32>>,
+    /// Whether a leading article is dropped from reported mentions. kniv
+    /// v8 only.
+    pub trim_articles: Option<bool>,
+    /// Also extract schema-free facts, reported in
+    /// [`NlpResult::document`]'s `open_facts`. kniv v8 only.
+    pub open_facts: Option<bool>,
+}
+
+/// Per-request settings of the kniv v8 fact verifier, for
+/// [`NlpCalibrationOverrides::verifier`].
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub enum NlpVerifierOverride {
+    /// No verifier for this request: every fact is decided on its margin.
+    Off,
+    /// Replace the settings that are `Some`, keeping the release's for the
+    /// rest.
+    Patch {
+        /// Keep a fact whose verifier probability is at least this.
+        threshold: Option<f32>,
+        /// Candidates with a margin below `-floor` are not verified.
+        floor: Option<f32>,
+        /// Veto calibrated relations in prose below this probability (`0`:
+        /// off).
+        veto: Option<f32>,
+        /// Keep open facts whose verifier probability is at least this.
+        open_threshold: Option<f32>,
+    },
+}
+
+impl NlpCalibrationOverrides {
+    /// The first override set that only kniv v8 can apply, by field name,
+    /// for models that must refuse it.
+    pub(crate) fn v8_only_field(&self) -> Option<&'static str> {
+        [
+            ("verifier", self.verifier.is_some()),
+            ("drop_proforms", self.drop_proforms.is_some()),
+            ("span_boost", self.span_boost.is_some()),
+            ("trim_articles", self.trim_articles.is_some()),
+            ("open_facts", self.open_facts.is_some()),
+        ]
+        .into_iter()
+        .find_map(|(name, set)| set.then_some(name))
+    }
 }
 
 impl NlpCalibration {
