@@ -457,8 +457,9 @@ struct CohereMultimodalEmbeddingModel {
 
 impl CohereMultimodalEmbeddingModel {
     /// Convert one [`MultimodalInput`] into Cohere v4's `{ content: [...] }`
-    /// shape. Text and image blocks are accepted; audio is rejected because
-    /// Cohere Embed v4 does not support audio input as of this writing.
+    /// shape. Text and image blocks are accepted; audio and video are
+    /// rejected because Cohere Embed v4 does not support them as of this
+    /// writing.
     fn input_to_json(input: &MultimodalInput) -> Result<serde_json::Value> {
         let mut parts = Vec::with_capacity(input.blocks.len());
         for block in &input.blocks {
@@ -483,6 +484,11 @@ impl CohereMultimodalEmbeddingModel {
                 MultimodalBlock::Audio(_) => {
                     return Err(RuntimeError::ApiError(
                         "Cohere Embed v4 does not support audio inputs".to_string(),
+                    ));
+                }
+                MultimodalBlock::Video(_) => {
+                    return Err(RuntimeError::ApiError(
+                        "Cohere Embed v4 does not support video inputs".to_string(),
                     ));
                 }
             }
@@ -584,6 +590,36 @@ mod tests {
     use crate::provider::remote_common::RemoteProviderBase;
     use crate::traits::ModelProvider;
     use std::time::Duration;
+
+    #[test]
+    fn multimodal_input_rejects_audio_and_video_blocks() {
+        use crate::traits::{AudioInput, VideoInput};
+        let video = MultimodalInput {
+            blocks: vec![
+                MultimodalBlock::Text("clip".into()),
+                MultimodalBlock::Video(VideoInput::Url("https://x.test/v.mp4".into())),
+            ],
+        };
+        let err = CohereMultimodalEmbeddingModel::input_to_json(&video).unwrap_err();
+        assert!(err.to_string().contains("video"), "{err}");
+
+        let audio = MultimodalInput {
+            blocks: vec![MultimodalBlock::Audio(AudioInput::Bytes {
+                data: vec![1],
+                media_type: "audio/wav".into(),
+            })],
+        };
+        let err = CohereMultimodalEmbeddingModel::input_to_json(&audio).unwrap_err();
+        assert!(err.to_string().contains("audio"), "{err}");
+
+        let ok = MultimodalInput {
+            blocks: vec![MultimodalBlock::Text("hi".into())],
+        };
+        assert_eq!(
+            CohereMultimodalEmbeddingModel::input_to_json(&ok).unwrap(),
+            json!({ "content": [{ "type": "text", "text": "hi" }] })
+        );
+    }
 
     static ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 

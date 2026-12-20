@@ -28,7 +28,7 @@ pub use docs::{
 pub use hybrid::{HeadSet, HybridEmbedResult, HybridEmbeddingModel};
 pub use multimodal::{
     AudioEmbeddingModel, AudioInput, ImageEmbeddingModel, Modality, MultimodalBlock,
-    MultimodalEmbeddingModel, MultimodalInput,
+    MultimodalEmbeddingModel, MultimodalInput, VideoInput,
 };
 pub use multivector::{MultiVectorEmbedResult, MultiVectorEmbeddingModel};
 pub use nlp::{

@@ -1113,3 +1113,30 @@ pub async fn runtime_with_reranker() -> Result<Arc<ModelRuntime>> {
         .build()
         .await
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::traits::{MultimodalBlock, VideoInput};
+
+    #[tokio::test]
+    async fn mock_multimodal_embedder_accepts_video_blocks() {
+        let model = MockMultimodalEmbeddingModel::new();
+        let inputs = vec![
+            MultimodalInput {
+                blocks: vec![MultimodalBlock::Video(VideoInput::Bytes {
+                    data: vec![0, 1],
+                    media_type: "video/mp4".into(),
+                })],
+            },
+            MultimodalInput {
+                blocks: vec![MultimodalBlock::Video(VideoInput::Url(
+                    "https://x.test/v.mp4".into(),
+                ))],
+            },
+        ];
+        let result = model.embed(inputs).await.unwrap();
+        assert_eq!(result.vectors.len(), 2);
+        assert_eq!(result.vectors[0].len(), model.dimensions() as usize);
+    }
+}

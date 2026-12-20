@@ -39,7 +39,7 @@ pub use crate::traits::{
     GenerationOptions, GenerationResult, HeadSet, HybridEmbedResult, ImageInput, Message, Modality,
     MultiVectorEmbedResult, MultimodalBlock, MultimodalInput, NlpRequest, NlpResult, NlpTasks,
     ScoredDoc, SparseEmbedResult, SparseVector, TensorBatch, TensorSpec, TensorValue, TokenUsage,
-    TranscribeOptions, TranscribeResult,
+    TranscribeOptions, TranscribeResult, VideoInput,
 };
 
 // Host-side scoring helpers for sparse / multi-vector outputs.
