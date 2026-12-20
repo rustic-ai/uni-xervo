@@ -804,17 +804,19 @@ mod tests {
         // and returns the hashless path on every later load.
         let repo_dir = dir.path().join("models--Xenova--bge-small-en-v1.5");
         let ref_path = repo_dir.join("refs/main");
-        let commit = std::fs::read_to_string(&ref_path).unwrap();
-        let good = repo_dir
-            .join("snapshots")
-            .join(commit.trim())
-            .join("tokenizer.json");
         #[cfg(unix)]
-        std::os::unix::fs::symlink(
-            std::fs::read_link(&good).unwrap(),
-            repo_dir.join("snapshots/tokenizer.json"),
-        )
-        .unwrap();
+        {
+            let commit = std::fs::read_to_string(&ref_path).unwrap();
+            let good = repo_dir
+                .join("snapshots")
+                .join(commit.trim())
+                .join("tokenizer.json");
+            std::os::unix::fs::symlink(
+                std::fs::read_link(&good).unwrap(),
+                repo_dir.join("snapshots/tokenizer.json"),
+            )
+            .unwrap();
+        }
         std::fs::write(&ref_path, "").unwrap();
         run_stress_child(dir.path(), 1);
         let restored = std::fs::read_to_string(&ref_path).unwrap();
