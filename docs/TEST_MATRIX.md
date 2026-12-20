@@ -313,6 +313,20 @@ alias's `revision` to one of these to reproduce a run.
 | `protectai/bert-base-NER-onnx` | `84d28ab2bc28401b4353b26033eb043c8c8a0739` | 412 MB |
 | `smokxy/sequence_classification_onnx` | `ea7a6b194062bd82e8d92a909ce4e4543f203273` | 256 MB |
 
+## EmbeddingGemma 2 on `remote/llamacpp`
+
+Not part of `scripts/acceptance.sh`: the provider talks to a `llama-server`
+started outside the matrix. `test_llamacpp_remote_multimodal_embedding` in
+`real_providers_test.rs` covers it (text parity between `embed` and
+`embed_multimodal`, cross-modal ranking, audio, Matryoshka sizes, an overlong
+input); `LLAMACPP_MM_BASE_URL` points it at the server. Rows are added here as
+runs are recorded.
+
+| Platform | Server | Model | Date | Commit | Result |
+|---|---|---|---|---|---|
+| macOS arm64, CPU | `llama-server` b11457 or later, `--mmproj` | EmbeddingGemma 2 Q8_0 | | | not run yet |
+| Linux x86_64, CPU | `llama-server` b11457 or later, `--mmproj` | EmbeddingGemma 2 Q8_0 | | | not run yet |
+
 ## Not covered
 
 - **DirectML on Windows:** the matrix has no `directml` target, and the

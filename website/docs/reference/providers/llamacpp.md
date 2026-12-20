@@ -4,13 +4,14 @@
 
 - Provider ID: `remote/llamacpp`
 - Feature flag: `provider-llamacpp`
-- Capabilities: `embed`, `generate`, `rerank`, `document_extract`
+- Capabilities: `embed`, `embed_multimodal`, `generate`, `rerank`, `document_extract`
 
 Targets a llama.cpp [`llama-server`](https://github.com/ggml-org/llama.cpp/tree/master/tools/server).
 Use `remote/openai` for generic OpenAI-compatible servers; use this provider when
 the server is llama.cpp — for bounded embedding input, for text or vision
-generation, for reranking against a locally served model, and for document
-extraction with a GGUF document VLM.
+generation, for reranking against a locally served model, for text, image and
+audio embedding with EmbeddingGemma 2, and for document extraction with a GGUF
+document VLM.
 
 One `llama-server` process serves one model, so aliases for different tasks
 point at different servers (different `base_url`s).
@@ -41,6 +42,49 @@ This provider bounds every input deterministically before embedding:
 Batches keep input order and return exactly one vector per input. Server-side
 input-size rejections surface as `RuntimeError::InferenceError` naming
 `max_input_tokens`; they are not retried and do not trip the circuit breaker.
+
+The server's context is shared by every input in one request, so a large call
+is split into chunks of `max_batch_inputs` (default 8), sent one at a time and
+in order. Each chunk goes through the circuit breaker on its own, and usage is
+summed.
+
+For Matryoshka models such as EmbeddingGemma 2, `output_dimensions` cuts every
+vector to its first N values and normalizes it again (the server has no
+request field for this). `dimensions()` reports `output_dimensions`, so it
+always equals the returned vector length; `embedding_dimensions` keeps meaning
+the width the server returns, and every vector is checked against it first.
+
+### `embed_multimodal`
+
+A `llama-server` with typed content input on `/v1/embeddings` (llama.cpp PR
+#29556), started with `--mmproj`, embeds text, images and audio into one space.
+EmbeddingGemma 2 (architecture `gemma-embedding2`, llama.cpp PR #30054) is the
+model this is built for. Each `MultimodalInput` becomes one
+`{"content": [parts]}` element of `input` and yields one vector:
+
+| Block | Part sent |
+| --- | --- |
+| `Text(s)` | `{"type": "text", "text": s}` |
+| `Image(Bytes)` | `{"type": "image_url", "image_url": {"url": "data:<mime>;base64,…"}}` |
+| `Image(Url)` | `{"type": "image_url", "image_url": {"url": u}}`; the server fetches only public addresses unless started with `--media-allow-private-urls` |
+| `Audio(Bytes)` | `{"type": "input_audio", "input_audio": {"data": <base64>, "format": f}}`, `f` from the MIME type: `audio/wav`, `audio/x-wav`, `audio/wave` → `wav`; `audio/mpeg`, `audio/mp3` → `mp3`; `audio/flac`, `audio/x-flac` → `flac` |
+| `Audio(Pcm)` | encoded to 16-bit mono WAV (channels averaged), then as above |
+| `Video(Bytes)` / `Video(Url)` | `{"type": "input_video", "input_video": {"url": …}}`; not yet tested against a server |
+
+Before any request is sent, every block's modality must be in the alias's
+`modalities` (otherwise `CapabilityMismatch` naming the alias), no input may be
+empty, and audio must have one of the MIME types above (both `Config`). What a
+server accepts depends on how it was started, so `modalities` is set per alias.
+`video` is not in the default until it has been tested through `llama-server`.
+
+There is no token pre-pass, for the same reason as for `generate`: the tokens
+an image or clip expands into come from the projector. An overlong request
+becomes a non-retryable `InferenceError` naming `--ubatch-size` and
+`--ctx-size`. Batching and `output_dimensions` work as for `embed`.
+
+An `embed` alias and an `embed_multimodal` alias on the same server must use
+the same `output_dimensions`, or their vectors cannot be compared. Text sent
+through either should give the same vector; the live test checks this.
 
 ### `generate`
 
@@ -158,7 +202,20 @@ Shared by every task:
 | --- | --- | --- | --- |
 | `tokenizer_base_url` | string | no | Server root for `/tokenize` (outside `/v1`). Defaults to `base_url` with a trailing `/v1` removed |
 | `max_input_tokens` | integer ≥ 3 | yes | Total token budget **including** special tokens. `512` for BGE / BERT models |
-| `embedding_dimensions` | integer > 0 | yes | Expected vector width (`384` for `bge-small-en-v1.5`) |
+
+`embed` and `embed_multimodal`:
+
+| Option | Type | Required | Description |
+| --- | --- | --- | --- |
+| `embedding_dimensions` | integer > 0 | yes | Vector width the server returns (`384` for `bge-small-en-v1.5`, `768` for EmbeddingGemma 2) |
+| `output_dimensions` | integer > 0, ≤ `embedding_dimensions` | no | Matryoshka size: vectors are cut to this length and normalized again |
+| `max_batch_inputs` | integer > 0 | no | Most inputs per HTTP request, default `8` |
+
+`embed_multimodal` only:
+
+| Option | Type | Required | Description |
+| --- | --- | --- | --- |
+| `modalities` | array of `text`, `image`, `audio`, `video` | no | What this server accepts, default `["text", "image", "audio"]`. Non-empty, no duplicates |
 
 `document_extract` only — **rejected** on any other task rather than ignored:
 
@@ -198,6 +255,31 @@ llama-server -m bge-small-en-v1.5-q8_0.gguf --embedding -c 512 -ub 512 --port 80
 
 If the provider returns an `InferenceError` mentioning `too large to process`,
 the server's batch or context is smaller than `max_input_tokens`.
+
+### EmbeddingGemma 2
+
+Needs a llama.cpp build with the `gemma-embedding2` architecture (llama.cpp PR
+#30054; build b11457 is reported working). An older server fails on the first
+request with `unknown model architecture`; the provider cannot detect the
+server version at load. Use BF16 or Q8 weights: FP16 gives NaN or degraded
+vectors. The model's context is 8,192 tokens shared by every input in a
+request, and its guides recommend `--parallel 1`.
+
+```bash
+# Text only
+llama-server -m embeddinggemma-2-Q8_0.gguf --embeddings --pooling mean \
+  -c 8192 -b 8192 -ub 8192 --parallel 1 --port 8081
+
+# Text, image and audio
+llama-server -m embeddinggemma-2-Q8_0.gguf --mmproj mmproj-embeddinggemma-2-Q8_0.gguf \
+  --embeddings --pooling mean -c 8192 -b 8192 -ub 8192 --parallel 1 -ngl 99 --port 8081
+```
+
+These commands come from the model's setup guides and have not yet been run
+against this provider.
+
+Task prefixes (`task: search result | query: …`) are not added by the
+provider; callers prepend them.
 
 ### Generation
 
@@ -240,6 +322,8 @@ transcription is far slower than a chat turn.
 - llama-server README (endpoints, router mode, presets): <https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md>
 - BGE Small EN v1.5 GGUF: <https://huggingface.co/ggml-org/bge-small-en-v1.5-Q8_0-GGUF>
 - Jina Reranker v1 Tiny EN GGUF (35 MB, enough to try reranking): <https://huggingface.co/gpustack/jina-reranker-v1-tiny-en-GGUF>
+- EmbeddingGemma 2 GGUF: <https://huggingface.co/AtomicChat/embeddinggemma-2-GGUF>
+- Typed content input on `/v1/embeddings`: <https://github.com/ggml-org/llama.cpp/pull/29556>
 
 ## Example catalog entry
 
@@ -272,6 +356,39 @@ With a separately reachable tokenizer endpoint and an API key:
     "embedding_dimensions": 384,
     "api_key_env": "LOCAL_LLM_API_KEY",
     "request_timeout_secs": 30
+  }
+}
+```
+
+EmbeddingGemma 2 for text at 256 dimensions, and a multimodal alias on the same
+server with the same `output_dimensions`:
+
+```json
+{
+  "alias": "embed/eg2",
+  "task": "embed",
+  "provider_id": "remote/llamacpp",
+  "model_id": "embeddinggemma-2",
+  "options": {
+    "base_url": "http://127.0.0.1:8081/v1",
+    "max_input_tokens": 8192,
+    "embedding_dimensions": 768,
+    "output_dimensions": 256
+  }
+}
+```
+
+```json
+{
+  "alias": "embed-mm/eg2",
+  "task": "embed_multimodal",
+  "provider_id": "remote/llamacpp",
+  "model_id": "embeddinggemma-2",
+  "options": {
+    "base_url": "http://127.0.0.1:8081/v1",
+    "embedding_dimensions": 768,
+    "output_dimensions": 256,
+    "modalities": ["text", "image", "audio"]
   }
 }
 ```

@@ -187,10 +187,16 @@ themselves and pass bytes.
 ### `MultimodalBlock` + `MultimodalInput`
 
 ```rust
+#[non_exhaustive]
 pub enum MultimodalBlock {
     Text(String),
     Image(ImageInput),
     Audio(AudioInput),
+    Video(VideoInput),
+}
+pub enum VideoInput {
+    Bytes { data: Vec<u8>, media_type: String },
+    Url(String),
 }
 pub struct MultimodalInput {
     pub blocks: Vec<MultimodalBlock>,
@@ -198,7 +204,8 @@ pub struct MultimodalInput {
 ```
 
 Distinct from `ContentBlock` (used by `GeneratorModel`) so generators
-stay unchanged.
+stay unchanged. `MultimodalBlock` is `#[non_exhaustive]`, so a `match` on it
+needs a wildcard arm; `block.modality()` gives its `Modality`.
 
 ### `NlpRequest`
 
@@ -214,7 +221,7 @@ quartet:
 | Provider | Image embed | Sparse | Multi-vector | Hybrid | NLP | Doc extract | Transcribe | OCR | Multimodal embed |
 | --- | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
 | `local/onnx` | ✓ | ✓ | ✓ | ✓ | ✓ | scaffold | | ✓ | |
-| `remote/llamacpp` | | | | | | ✓ | | | |
+| `remote/llamacpp` | | | | | | ✓ | | | ✓ |
 | `remote/cohere` | | | | | | | | | ✓ |
 | `remote/gemini` | | | | | | | | | ✓ |
 | `local/whisper-cpp` | | | | | | | ✓ | | |
@@ -233,6 +240,10 @@ bundled provider implementation yet, so it appears in neither matrix.
 `remote/llamacpp` **Doc extract** is the live path: a GGUF document VLM on a
 `llama-server` started with `--mmproj` — see
 [`remote/llamacpp` → document_extract](../reference/providers/llamacpp.md#document_extract).
+
+`remote/llamacpp` **Multimodal embed** embeds text, image and audio blocks
+through a `llama-server` serving EmbeddingGemma 2 with `--mmproj` — see
+[`remote/llamacpp` → embed_multimodal](../reference/providers/llamacpp.md#embed_multimodal).
 
 `local/onnx` **OCR** supports an optional DBNet detection stage for full-page
 detect→recognize (set `det_onnx_path`); without it, OCR is single-stage
