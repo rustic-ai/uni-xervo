@@ -490,6 +490,33 @@ fn schema_and_runtime_agree_on_cross_key_rules() {
         json!({ "base_url": url, "max_input_tokens": 2, "embedding_dimensions": 384 }),
     );
 
+    // llama.cpp embed_multimodal needs only the endpoint and the width.
+    c.accepts(
+        "remote/llamacpp",
+        "embed_multimodal",
+        json!({ "base_url": url, "embedding_dimensions": 768 }),
+    );
+    c.rejects(
+        "remote/llamacpp",
+        "embed_multimodal",
+        json!({ "base_url": url }),
+    );
+    c.accepts(
+        "remote/llamacpp",
+        "embed_multimodal",
+        json!({ "base_url": url, "embedding_dimensions": 768, "modalities": ["text", "video"] }),
+    );
+    c.rejects(
+        "remote/llamacpp",
+        "embed_multimodal",
+        json!({ "base_url": url, "embedding_dimensions": 768, "modalities": [] }),
+    );
+    c.rejects(
+        "remote/llamacpp",
+        "embed_multimodal",
+        json!({ "base_url": url, "embedding_dimensions": 768, "modalities": ["text", "text"] }),
+    );
+
     // URLs: an absolute http(s) URL, leading whitespace tolerated.
     c.accepts(
         "remote/openai",

@@ -54,7 +54,7 @@ Features split into three independent axes:
 | `provider-voyageai` | ✓ | Remote Voyage AI. |
 | `provider-cohere` | ✓ | Remote Cohere. |
 | `provider-azure-openai` | ✓ | Remote Azure OpenAI. |
-| `provider-llamacpp` | ✓ | Remote llama.cpp `llama-server`: embeddings with tokenizer-aware truncation, text and vision generation, reranking, document extraction. |
+| `provider-llamacpp` | ✓ | Remote llama.cpp `llama-server`: embeddings with tokenizer-aware truncation and Matryoshka sizes, text/image/audio embeddings (EmbeddingGemma 2), text and vision generation, reranking, document extraction. |
 
 **2. ORT linking** (only matters if you use ONNX)
 

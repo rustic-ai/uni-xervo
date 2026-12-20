@@ -23,9 +23,10 @@ use uni_xervo::error::RuntimeError;
 use uni_xervo::provider::RemoteLlamaCppProvider;
 use uni_xervo::runtime::ModelRuntime;
 use uni_xervo::traits::{
-    ContentBlock, DocBlockKind, DocExtractOptions, DocOutputFormat, DocumentExtractionModel,
-    EmbedResult, EmbeddingModel, GenerationOptions, GeneratorModel, ImageInput, Message,
-    MessageRole, RerankerModel,
+    AudioInput, ContentBlock, DocBlockKind, DocExtractOptions, DocOutputFormat,
+    DocumentExtractionModel, EmbedResult, EmbeddingModel, GenerationOptions, GeneratorModel,
+    ImageInput, Message, MessageRole, Modality, MultimodalBlock, MultimodalEmbeddingModel,
+    MultimodalInput, RerankerModel, VideoInput,
 };
 
 const MAX_TOKENS: u64 = 10;
@@ -261,6 +262,141 @@ async fn request_body_carries_model_id() {
     let reqs = server.requests_to("/v1/embeddings");
     assert_eq!(reqs[0].body["model"], json!(MODEL_ID));
     assert_eq!(reqs[0].header("content-type"), Some("application/json"));
+}
+
+// ---------------------------------------------------------------------------
+// Batching and Matryoshka sizes
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn large_batches_are_split_into_ordered_sequential_chunks() {
+    let server = MockLlamaServer::start().await;
+    let mut options = base_options(&server);
+    options["max_batch_inputs"] = json!(2);
+    let model = embedder_with(options).await;
+    let long = "x".repeat(40);
+
+    let texts = ["a", "b", long.as_str(), "d", "e"];
+    let r = ok(model.embed(&texts).await);
+
+    // 5 inputs at 2 per request: chunks of 2, 2 and 1, in order.
+    let reqs = server.requests_to("/v1/embeddings");
+    let sizes: Vec<usize> = reqs
+        .iter()
+        .map(|r| r.body["input"].as_array().unwrap().len())
+        .collect();
+    assert_eq!(sizes, vec![2, 2, 1]);
+    assert_eq!(reqs[0].body["input"], json!(["a", "b"]));
+    assert!(reqs[1].body["input"][0].is_array(), "long text truncated");
+    assert_eq!(reqs[1].body["input"][1], json!("d"));
+    assert_eq!(reqs[2].body["input"], json!(["e"]));
+    // Each chunk's tokenize happens before its own embeddings call.
+    let paths: Vec<String> = server.requests().into_iter().map(|r| r.path).collect();
+    assert_eq!(
+        paths,
+        vec![
+            "/v1/embeddings",
+            "/tokenize",
+            "/v1/embeddings",
+            "/v1/embeddings"
+        ]
+    );
+
+    // One vector per input; the echo handler numbers vectors per request.
+    assert_eq!(r.vectors.len(), 5);
+    let firsts: Vec<f32> = r.vectors.iter().map(|v| v[0]).collect();
+    assert_eq!(firsts, vec![0.0, 1.0, 0.0, 1.0, 0.0]);
+    // Usage is summed over the three requests (3 tokens per input).
+    let usage = r.usage.expect("usage");
+    assert_eq!(usage.prompt_tokens, 15);
+    assert_eq!(usage.total_tokens, 15);
+}
+
+#[tokio::test]
+async fn the_default_batch_is_eight_inputs() {
+    let server = MockLlamaServer::start().await;
+    let model = embedder(&server).await;
+    let texts: Vec<String> = (0..9).map(|i| format!("t{i}")).collect();
+    let refs: Vec<&str> = texts.iter().map(String::as_str).collect();
+    let r = ok(model.embed(&refs).await);
+    assert_eq!(r.vectors.len(), 9);
+    let sizes: Vec<usize> = server
+        .requests_to("/v1/embeddings")
+        .iter()
+        .map(|r| r.body["input"].as_array().unwrap().len())
+        .collect();
+    assert_eq!(sizes, vec![8, 1]);
+}
+
+#[tokio::test]
+async fn a_failing_chunk_stops_the_batch() {
+    let server = MockLlamaServer::start().await;
+    let mut calls = 0;
+    server.on_embeddings(move |req| {
+        calls += 1;
+        if calls == 2 {
+            RouteResponse::Json {
+                status: 500,
+                body: llama_error(500, TOO_LARGE_MESSAGE, "server_error"),
+            }
+        } else {
+            (embeddings_echo(DIMS as usize))(req)
+        }
+    });
+    let mut options = base_options(&server);
+    options["max_batch_inputs"] = json!(1);
+    let model = embedder_with(options).await;
+
+    let err = model.embed(&["a", "b", "c"]).await.expect_err("must fail");
+    assert!(matches!(err, RuntimeError::InferenceError(_)), "{err:?}");
+    assert_eq!(server.requests_to("/v1/embeddings").len(), 2);
+}
+
+/// Matryoshka: vectors are cut to `output_dimensions`, renormalized, and
+/// `dimensions()` reports the cut width.
+#[tokio::test]
+async fn output_dimensions_cuts_and_renormalizes() {
+    let server = MockLlamaServer::start().await;
+    server.on_embeddings(|_| RouteResponse::Json {
+        status: 200,
+        body: json!({
+            "data": [{ "index": 0, "embedding": [3.0, 4.0, 100.0, 100.0] }],
+        }),
+    });
+    let mut options = base_options(&server);
+    options["output_dimensions"] = json!(2);
+    let model = embedder_with(options).await;
+    assert_eq!(model.dimensions(), 2);
+
+    let r = ok(model.embed(&["x"]).await);
+    assert_eq!(r.vectors.len(), 1);
+    let v = &r.vectors[0];
+    assert_eq!(v.len(), 2);
+    assert!(
+        (v[0] - 0.6).abs() < 1e-6 && (v[1] - 0.8).abs() < 1e-6,
+        "{v:?}"
+    );
+}
+
+#[tokio::test]
+async fn output_dimensions_still_checks_the_server_width() {
+    let server = MockLlamaServer::start().await;
+    server.on_embeddings(embeddings_echo(3)); // server says 3, alias says 4
+    let mut options = base_options(&server);
+    options["output_dimensions"] = json!(2);
+    let model = embedder_with(options).await;
+    let err = model.embed(&["x"]).await.expect_err("must fail");
+    assert!(matches!(err, RuntimeError::ApiError(_)), "{err:?}");
+    assert!(err.to_string().contains("embedding_dimensions"), "{err}");
+}
+
+#[tokio::test]
+async fn without_output_dimensions_vectors_are_returned_unchanged() {
+    let server = MockLlamaServer::start().await;
+    let model = embedder(&server).await;
+    assert_eq!(model.dimensions(), DIMS as u32);
+    let r = ok(model.embed(&["a", "b"]).await);
+    assert_eq!(r.vectors[1], vec![1.0; DIMS as usize]);
 }
 
 // ---------------------------------------------------------------------------
@@ -634,10 +770,21 @@ async fn an_unsupported_task_is_rejected_at_catalog_validation() {
         Err(e) => e,
     };
     assert!(
-        err.to_string()
-            .contains("supports 'embed', 'generate', 'rerank', 'document_extract'"),
+        err.to_string().contains(
+            "supports 'embed', 'generate', 'rerank', 'document_extract', 'embed_multimodal'"
+        ),
         "{err}"
     );
+}
+
+/// What the error for an embed-only key names: `embedding_dimensions` is
+/// shared by both embed tasks, the rest belong to `embed` alone.
+fn embed_only_needle(key: &str) -> &'static str {
+    if key == "embedding_dimensions" {
+        "applies only to tasks 'embed', 'embed_multimodal'"
+    } else {
+        "applies only to task 'embed'"
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -955,7 +1102,7 @@ async fn generate_alias_rejects_embed_only_options() {
             Err(e) => e,
         };
         assert!(
-            err.to_string().contains("applies only to task 'embed'"),
+            err.to_string().contains(embed_only_needle(key)),
             "{key}: {err}"
         );
     }
@@ -1231,7 +1378,7 @@ async fn rerank_alias_rejects_embed_only_options() {
             Err(e) => e,
         };
         assert!(
-            err.to_string().contains("applies only to task 'embed'"),
+            err.to_string().contains(embed_only_needle(key)),
             "{key}: {err}"
         );
     }
@@ -1525,8 +1672,385 @@ async fn extraction_alias_rejects_embed_only_options() {
         spec.options[key] = json!(512);
         let err = catalog_error(spec).await;
         assert!(
-            err.to_string().contains("applies only to task 'embed'"),
+            err.to_string().contains(embed_only_needle(key)),
             "{key}: {err}"
         );
     }
+}
+
+// ---------------------------------------------------------------------------
+// Multimodal embedding — /v1/embeddings with typed content parts
+// ---------------------------------------------------------------------------
+
+const MM_ALIAS: &str = "embed-mm/eg2";
+
+fn mm_spec(options: Value) -> ModelAliasSpec {
+    ModelAliasSpec {
+        alias: MM_ALIAS.to_string(),
+        task: ModelTask::EmbedMultimodal,
+        provider_id: "remote/llamacpp".to_string(),
+        model_id: "embeddinggemma-2".to_string(),
+        revision: None,
+        warmup: WarmupPolicy::Lazy,
+        required: false,
+        timeout: None,
+        load_timeout: None,
+        retry: None,
+        options,
+    }
+}
+
+fn mm_options(server: &MockLlamaServer) -> Value {
+    json!({ "base_url": server.base_url(), "embedding_dimensions": DIMS })
+}
+
+async fn mm_embedder_with(options: Value) -> Arc<dyn MultimodalEmbeddingModel> {
+    let runtime = ModelRuntime::builder()
+        .register_provider(RemoteLlamaCppProvider::new())
+        .catalog(vec![mm_spec(options)])
+        .build()
+        .await
+        .expect("runtime builds");
+    runtime
+        .multimodal_embedder(MM_ALIAS)
+        .await
+        .expect("model loads")
+}
+
+async fn mm_embedder(server: &MockLlamaServer) -> Arc<dyn MultimodalEmbeddingModel> {
+    mm_embedder_with(mm_options(server)).await
+}
+
+fn mm(blocks: Vec<MultimodalBlock>) -> MultimodalInput {
+    MultimodalInput { blocks }
+}
+
+fn text_block(s: &str) -> MultimodalBlock {
+    MultimodalBlock::Text(s.to_string())
+}
+
+fn png() -> MultimodalBlock {
+    MultimodalBlock::Image(ImageInput::Bytes {
+        data: vec![1, 2, 3],
+        media_type: "image/png".into(),
+    })
+}
+
+fn wav() -> MultimodalBlock {
+    MultimodalBlock::Audio(AudioInput::Bytes {
+        data: vec![4, 5, 6],
+        media_type: "audio/wav".into(),
+    })
+}
+
+#[tokio::test]
+async fn multimodal_inputs_become_content_objects_one_vector_each() {
+    let server = MockLlamaServer::start().await;
+    let model = mm_embedder(&server).await;
+    assert_eq!(model.dimensions(), DIMS as u32);
+    assert_eq!(
+        model.supported_modalities(),
+        &[Modality::Text, Modality::Image, Modality::Audio]
+    );
+
+    let r = ok(model
+        .embed(vec![
+            mm(vec![text_block("a cat")]),
+            mm(vec![text_block("caption"), png()]),
+            mm(vec![wav()]),
+        ])
+        .await);
+    assert_eq!(r.vectors.len(), 3);
+    for (i, v) in r.vectors.iter().enumerate() {
+        assert_eq!(v, &vec![i as f32; DIMS as usize]);
+    }
+    assert_eq!(r.usage.expect("usage").prompt_tokens, 9);
+
+    // No /tokenize pre-pass on this task.
+    assert!(server.requests_to("/tokenize").is_empty());
+    let reqs = server.requests_to("/v1/embeddings");
+    assert_eq!(reqs.len(), 1);
+    assert_eq!(
+        reqs[0].body,
+        json!({
+            "model": "embeddinggemma-2",
+            "encoding_format": "float",
+            "input": [
+                { "content": [{ "type": "text", "text": "a cat" }] },
+                { "content": [
+                    { "type": "text", "text": "caption" },
+                    { "type": "image_url", "image_url": { "url": "data:image/png;base64,AQID" } },
+                ] },
+                { "content": [
+                    { "type": "input_audio", "input_audio": { "data": "BAUG", "format": "wav" } },
+                ] },
+            ],
+        })
+    );
+}
+
+#[tokio::test]
+async fn multimodal_batches_are_split_in_order_with_expected_len_per_chunk() {
+    let server = MockLlamaServer::start().await;
+    let mut options = mm_options(&server);
+    options["max_batch_inputs"] = json!(2);
+    let model = mm_embedder_with(options).await;
+
+    let inputs: Vec<MultimodalInput> = (0..5)
+        .map(|i| mm(vec![text_block(&format!("t{i}"))]))
+        .collect();
+    let r = ok(model.embed(inputs).await);
+    assert_eq!(r.vectors.len(), 5);
+
+    let reqs = server.requests_to("/v1/embeddings");
+    let texts: Vec<Vec<String>> = reqs
+        .iter()
+        .map(|r| {
+            r.body["input"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|i| i["content"][0]["text"].as_str().unwrap().to_string())
+                .collect()
+        })
+        .collect();
+    assert_eq!(texts, vec![vec!["t0", "t1"], vec!["t2", "t3"], vec!["t4"]]);
+    assert_eq!(r.usage.expect("usage").prompt_tokens, 15);
+}
+
+#[tokio::test]
+async fn a_chunk_answering_with_the_wrong_count_is_an_api_error() {
+    let server = MockLlamaServer::start().await;
+    server.on_embeddings(|_| RouteResponse::Json {
+        status: 200,
+        body: json!({ "data": [{ "index": 0, "embedding": [0.0, 0.0, 0.0, 0.0] }] }),
+    });
+    let model = mm_embedder(&server).await;
+    let err = model
+        .embed(vec![mm(vec![text_block("a")]), mm(vec![text_block("b")])])
+        .await
+        .expect_err("must fail");
+    assert!(matches!(err, RuntimeError::ApiError(_)), "{err:?}");
+    assert!(err.to_string().contains("expected 2 embeddings"), "{err}");
+}
+
+#[tokio::test]
+async fn multimodal_output_dimensions_cuts_and_renormalizes() {
+    let server = MockLlamaServer::start().await;
+    server.on_embeddings(|_| RouteResponse::Json {
+        status: 200,
+        body: json!({ "data": [{ "index": 0, "embedding": [0.0, 5.0, 9.0, 9.0] }] }),
+    });
+    let mut options = mm_options(&server);
+    options["output_dimensions"] = json!(2);
+    let model = mm_embedder_with(options).await;
+    assert_eq!(model.dimensions(), 2);
+    let r = ok(model.embed(vec![mm(vec![png()])]).await);
+    assert_eq!(r.vectors[0], vec![0.0, 1.0]);
+}
+
+#[tokio::test]
+async fn a_wrong_server_width_names_embedding_dimensions() {
+    let server = MockLlamaServer::start().await;
+    server.on_embeddings(embeddings_echo(8));
+    let model = mm_embedder(&server).await;
+    let err = model
+        .embed(vec![mm(vec![text_block("a")])])
+        .await
+        .expect_err("must fail");
+    assert!(matches!(err, RuntimeError::ApiError(_)), "{err:?}");
+    assert!(err.to_string().contains("embedding_dimensions"), "{err}");
+}
+
+#[tokio::test]
+async fn a_modality_outside_the_alias_list_is_rejected_before_any_request() {
+    let server = MockLlamaServer::start().await;
+    let mut options = mm_options(&server);
+    options["modalities"] = json!(["text"]);
+    let model = mm_embedder_with(options).await;
+    assert_eq!(model.supported_modalities(), &[Modality::Text]);
+
+    // The bad block is in the second input: nothing at all may be sent.
+    let err = model
+        .embed(vec![
+            mm(vec![text_block("ok")]),
+            mm(vec![text_block("caption"), png()]),
+        ])
+        .await
+        .expect_err("must fail");
+    assert!(
+        matches!(err, RuntimeError::CapabilityMismatch(_)),
+        "{err:?}"
+    );
+    let msg = err.to_string();
+    assert!(
+        msg.contains(MM_ALIAS) && msg.contains("image") && msg.contains("[text]"),
+        "{msg}"
+    );
+    assert!(server.requests().is_empty());
+}
+
+#[tokio::test]
+async fn video_is_not_accepted_by_default_but_is_sent_when_listed() {
+    let server = MockLlamaServer::start().await;
+    let video = || {
+        mm(vec![MultimodalBlock::Video(VideoInput::Url(
+            "https://x.test/v.mp4".into(),
+        ))])
+    };
+
+    let model = mm_embedder(&server).await;
+    let err = model.embed(vec![video()]).await.expect_err("must fail");
+    assert!(
+        matches!(err, RuntimeError::CapabilityMismatch(_)),
+        "{err:?}"
+    );
+    assert!(server.requests().is_empty());
+
+    let mut options = mm_options(&server);
+    options["modalities"] = json!(["text", "video"]);
+    let model = mm_embedder_with(options).await;
+    ok(model.embed(vec![video()]).await);
+    let reqs = server.requests_to("/v1/embeddings");
+    assert_eq!(
+        reqs[0].body["input"][0]["content"][0],
+        json!({ "type": "input_video", "input_video": { "url": "https://x.test/v.mp4" } })
+    );
+}
+
+#[tokio::test]
+async fn an_empty_input_or_unmapped_audio_type_is_a_config_error_with_no_request() {
+    let server = MockLlamaServer::start().await;
+    let model = mm_embedder(&server).await;
+
+    let err = model.embed(vec![mm(vec![])]).await.expect_err("must fail");
+    assert!(matches!(err, RuntimeError::Config(_)), "{err:?}");
+
+    let ogg = MultimodalBlock::Audio(AudioInput::Bytes {
+        data: vec![0],
+        media_type: "audio/ogg".into(),
+    });
+    let err = model
+        .embed(vec![mm(vec![text_block("a")]), mm(vec![ogg])])
+        .await
+        .expect_err("must fail");
+    assert!(matches!(err, RuntimeError::Config(_)), "{err:?}");
+    assert!(err.to_string().contains("audio/ogg"), "{err}");
+
+    assert!(server.requests().is_empty());
+}
+
+#[tokio::test]
+async fn no_multimodal_inputs_makes_no_request() {
+    let server = MockLlamaServer::start().await;
+    let model = mm_embedder(&server).await;
+    let r = ok(model.embed(vec![]).await);
+    assert!(r.vectors.is_empty() && r.usage.is_none());
+    assert!(server.requests().is_empty());
+}
+
+#[tokio::test]
+async fn an_overlong_multimodal_request_is_not_retryable_and_names_the_server_flags() {
+    let server = MockLlamaServer::start().await;
+    server.on_embeddings(|_| RouteResponse::Json {
+        status: 400,
+        body: llama_error(400, EXCEED_CONTEXT_MESSAGE, "exceed_context_size"),
+    });
+    let model = mm_embedder(&server).await;
+    for _ in 0..6 {
+        let err = model
+            .embed(vec![mm(vec![png()])])
+            .await
+            .expect_err("must fail");
+        assert!(matches!(err, RuntimeError::InferenceError(_)), "{err:?}");
+        let msg = err.to_string();
+        assert!(
+            msg.contains("--ctx-size") && msg.contains("--ubatch-size"),
+            "{msg}"
+        );
+    }
+    // Deterministic rejections do not trip the breaker.
+    assert_eq!(server.requests_to("/v1/embeddings").len(), 6);
+}
+
+#[tokio::test]
+async fn media_rejected_by_a_server_without_mmproj_is_not_retryable() {
+    let server = MockLlamaServer::start().await;
+    // The body llama-server build 13368 sends for an image part when it was
+    // started without `--mmproj`.
+    server.on_embeddings(|_| RouteResponse::Json {
+        status: 500,
+        body: llama_error(
+            500,
+            "image input is not supported - hint: if this is unexpected, you may need to provide the mmproj",
+            "server_error",
+        ),
+    });
+    let model = mm_embedder(&server).await;
+    for _ in 0..6 {
+        let err = model
+            .embed(vec![mm(vec![png()])])
+            .await
+            .expect_err("must fail");
+        assert!(matches!(err, RuntimeError::InferenceError(_)), "{err:?}");
+        assert!(!err.is_retryable(), "{err:?}");
+        assert!(err.to_string().contains("mmproj"), "{err}");
+    }
+    // Not retried, and the breaker stays closed: every call reached the server.
+    assert_eq!(server.requests_to("/v1/embeddings").len(), 6);
+}
+
+#[tokio::test]
+async fn plain_server_errors_trip_the_breaker_per_chunk() {
+    let server = MockLlamaServer::start().await;
+    server.on_embeddings(|_| RouteResponse::Json {
+        status: 500,
+        body: llama_error(500, "boom", "server_error"),
+    });
+    let model = mm_embedder(&server).await;
+    for _ in 0..5 {
+        let err = model
+            .embed(vec![mm(vec![text_block("a")])])
+            .await
+            .expect_err("must fail");
+        assert!(matches!(err, RuntimeError::Unavailable), "{err:?}");
+    }
+    let err = model
+        .embed(vec![mm(vec![text_block("a")])])
+        .await
+        .expect_err("must fail");
+    assert!(matches!(err, RuntimeError::Unavailable), "{err:?}");
+    assert_eq!(server.requests_to("/v1/embeddings").len(), 5);
+}
+
+#[tokio::test]
+async fn multimodal_requests_carry_the_bearer_token() {
+    let _lock = ENV_LOCK.lock().await;
+    // SAFETY: protected by ENV_LOCK
+    unsafe { std::env::set_var("LLAMACPP_TEST_MM_KEY", "mm-sekrit") };
+    let server = MockLlamaServer::start().await;
+    let mut options = mm_options(&server);
+    options["api_key_env"] = json!("LLAMACPP_TEST_MM_KEY");
+    let model = mm_embedder_with(options).await;
+    ok(model.embed(vec![mm(vec![text_block("a")])]).await);
+    let reqs = server.requests_to("/v1/embeddings");
+    assert_eq!(reqs[0].header("authorization"), Some("Bearer mm-sekrit"));
+    // SAFETY: protected by ENV_LOCK
+    unsafe { std::env::remove_var("LLAMACPP_TEST_MM_KEY") };
+}
+
+#[tokio::test]
+async fn a_hung_multimodal_request_times_out() {
+    let server = MockLlamaServer::start().await;
+    server.on_embeddings(|_| RouteResponse::Hang);
+    let mut options = mm_options(&server);
+    options["request_timeout_secs"] = json!(1);
+    let model = mm_embedder_with(options).await;
+    let started = Instant::now();
+    let err = model
+        .embed(vec![mm(vec![text_block("a")])])
+        .await
+        .expect_err("must fail");
+    assert!(matches!(err, RuntimeError::Timeout), "{err:?}");
+    assert!(started.elapsed() < Duration::from_secs(10));
 }

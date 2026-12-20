@@ -26,6 +26,29 @@
 //!
 //! Batches preserve input order and produce exactly one vector per input.
 //!
+//! # Batching
+//!
+//! The server's context is shared by every input in one request, and
+//! embedding models are usually served with `--parallel 1`, so one request
+//! carrying a thousand inputs fails. Inputs are split into chunks of
+//! `max_batch_inputs` and the chunks are sent **in order, one at a time**:
+//! with `--parallel 1` concurrent requests only queue on the server and make
+//! timeouts more likely. Each chunk (its `/tokenize` calls plus its
+//! `/v1/embeddings` call) goes through the circuit breaker separately, so one
+//! slow chunk does not hold the breaker for the whole batch. Usage counts are
+//! summed across chunks.
+//!
+//! # Matryoshka sizes
+//!
+//! Models trained with Matryoshka representation learning (EmbeddingGemma,
+//! EmbeddingGemma 2) can be cut to a shorter prefix. `llama-server` has no
+//! request field for this, so when `output_dimensions` is set every vector
+//! is checked against `embedding_dimensions`, cut to its first
+//! `output_dimensions` values and L2-normalized again.
+//! [`dimensions`](crate::traits::EmbeddingModel::dimensions) then reports
+//! `output_dimensions`, so it always equals the length of the returned
+//! vectors.
+//!
 //! # Options
 //!
 //! Beyond the shared keys documented on the [parent module](super):
@@ -34,7 +57,9 @@
 //! |-----|------|----------|---------|
 //! | `tokenizer_base_url` | string | no | server root for `/tokenize`; defaults to `base_url` with a trailing `/v1` removed |
 //! | `max_input_tokens` | integer ≥ 3 | yes | total token budget **including** special tokens (512 for BGE) |
-//! | `embedding_dimensions` | integer > 0 | yes | expected vector width (384 for BGE Small) |
+//! | `embedding_dimensions` | integer > 0 | yes | vector width the server returns (384 for BGE Small, 768 for EmbeddingGemma 2) |
+//! | `output_dimensions` | integer > 0, ≤ `embedding_dimensions` | no | Matryoshka size: vectors are cut to this length and normalized again |
+//! | `max_batch_inputs` | integer > 0 | no | most inputs per HTTP request, default 8 |
 //!
 //! `max_input_tokens` must not exceed the server's `--ubatch-size` or
 //! `--ctx-size`; if it does, the server's rejection surfaces as
@@ -46,7 +71,7 @@ use super::{
 };
 use crate::error::{Result, RuntimeError};
 use crate::provider::remote_common::parse_openai_embeddings_response;
-use crate::traits::{EmbedResult, EmbeddingModel};
+use crate::traits::{EmbedResult, EmbeddingModel, TokenUsage};
 use async_trait::async_trait;
 use futures::future::try_join_all;
 use reqwest::Client;
@@ -65,8 +90,12 @@ pub(crate) struct EmbedConfig {
     pub tokenizer_base_url: String,
     /// Total token budget including special tokens.
     pub max_input_tokens: usize,
-    /// Expected embedding width.
+    /// Width the server returns.
     pub dimensions: u32,
+    /// Matryoshka size the vectors are cut to, if set.
+    pub output_dimensions: Option<u32>,
+    /// Most inputs per HTTP request.
+    pub max_batch_inputs: usize,
 }
 
 impl EmbedConfig {
@@ -93,19 +122,130 @@ impl EmbedConfig {
             )));
         }
 
-        let dimensions = options
-            .get("embedding_dimensions")
-            .and_then(|v| v.as_u64())
-            .filter(|d| *d > 0 && *d <= u32::MAX as u64)
-            .ok_or_else(|| required_option("embedding_dimensions"))?
-            as u32;
+        let dimensions = parse_embedding_dimensions(options)?;
+        let output_dimensions = parse_output_dimensions(options, dimensions)?;
+        let max_batch_inputs = parse_max_batch_inputs(options)?;
 
         Ok(Self {
             common,
             tokenizer_base_url,
             max_input_tokens,
             dimensions,
+            output_dimensions,
+            max_batch_inputs,
         })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Options and vector post-processing shared with `embed_multimodal`
+// ---------------------------------------------------------------------------
+
+/// Default for `max_batch_inputs`: a starting point that keeps a batch well
+/// inside an 8,192-token shared context for short inputs.
+pub(crate) const DEFAULT_MAX_BATCH_INPUTS: usize = 8;
+
+/// Read the required `embedding_dimensions`: the width the server returns.
+pub(crate) fn parse_embedding_dimensions(options: &Value) -> Result<u32> {
+    options
+        .get("embedding_dimensions")
+        .and_then(|v| v.as_u64())
+        .filter(|d| *d > 0 && *d <= u32::MAX as u64)
+        .map(|d| d as u32)
+        .ok_or_else(|| required_option("embedding_dimensions"))
+}
+
+/// Read the optional `output_dimensions` and check it against the server
+/// width.
+pub(crate) fn parse_output_dimensions(options: &Value, dimensions: u32) -> Result<Option<u32>> {
+    let Some(raw) = options.get("output_dimensions") else {
+        return Ok(None);
+    };
+    let n = raw
+        .as_u64()
+        .filter(|d| *d > 0 && *d <= u32::MAX as u64)
+        .ok_or_else(|| {
+            RuntimeError::Config(format!(
+                "Option 'output_dimensions' for provider '{}' must be a positive integer",
+                PROVIDER_ID
+            ))
+        })? as u32;
+    if n > dimensions {
+        return Err(RuntimeError::Config(format!(
+            "Option 'output_dimensions' ({}) for provider '{}' must not exceed \
+             embedding_dimensions ({})",
+            n, PROVIDER_ID, dimensions
+        )));
+    }
+    Ok(Some(n))
+}
+
+/// Read the optional `max_batch_inputs`, defaulting to
+/// [`DEFAULT_MAX_BATCH_INPUTS`].
+pub(crate) fn parse_max_batch_inputs(options: &Value) -> Result<usize> {
+    let Some(raw) = options.get("max_batch_inputs") else {
+        return Ok(DEFAULT_MAX_BATCH_INPUTS);
+    };
+    raw.as_u64()
+        .filter(|n| *n > 0 && *n <= usize::MAX as u64)
+        .map(|n| n as usize)
+        .ok_or_else(|| {
+            RuntimeError::Config(format!(
+                "Option 'max_batch_inputs' for provider '{}' must be a positive integer",
+                PROVIDER_ID
+            ))
+        })
+}
+
+/// Cut `v` to its first `n` values and L2-normalize the result. A zero
+/// vector is left as zeros rather than divided by zero.
+pub(crate) fn truncate_and_normalize(v: &mut Vec<f32>, n: usize) {
+    v.truncate(n);
+    let norm = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+    if norm > 0.0 {
+        v.iter_mut().for_each(|x| *x /= norm);
+    }
+}
+
+/// Check every vector has the server width, then apply the Matryoshka cut
+/// when `output_dimensions` is set.
+pub(crate) fn finish_vectors(
+    mut vectors: Vec<Vec<f32>>,
+    dimensions: u32,
+    output_dimensions: Option<u32>,
+) -> Result<Vec<Vec<f32>>> {
+    validate_dimensions(&vectors, dimensions)?;
+    if let Some(n) = output_dimensions
+        && n < dimensions
+    {
+        for v in &mut vectors {
+            truncate_and_normalize(v, n as usize);
+        }
+    }
+    Ok(vectors)
+}
+
+/// Sum the usage of two chunks; `None` only when neither reported any.
+pub(crate) fn merge_usage(a: Option<TokenUsage>, b: Option<TokenUsage>) -> Option<TokenUsage> {
+    match (a, b) {
+        (None, None) => None,
+        (a, b) => {
+            let a = a.unwrap_or(TokenUsage {
+                prompt_tokens: 0,
+                completion_tokens: 0,
+                total_tokens: 0,
+            });
+            let b = b.unwrap_or(TokenUsage {
+                prompt_tokens: 0,
+                completion_tokens: 0,
+                total_tokens: 0,
+            });
+            Some(TokenUsage {
+                prompt_tokens: a.prompt_tokens + b.prompt_tokens,
+                completion_tokens: a.completion_tokens + b.completion_tokens,
+                total_tokens: a.total_tokens + b.total_tokens,
+            })
+        }
     }
 }
 
@@ -273,12 +413,21 @@ impl LlamaCppEmbeddingModel {
         .await
     }
 
+    /// Tokenize-plan and embed one chunk; checks the width and applies the
+    /// Matryoshka cut.
     async fn embed_pipeline(&self, texts: &[String]) -> Result<EmbedResult> {
         let inputs = self.plan_inputs(texts).await?;
         let body = self.post_embeddings(&inputs).await?;
         let result = parse_openai_embeddings_response("llama.cpp", &body, Some(texts.len()))?;
-        validate_dimensions(&result.vectors, self.cfg.dimensions)?;
-        Ok(result)
+        let vectors = finish_vectors(
+            result.vectors,
+            self.cfg.dimensions,
+            self.cfg.output_dimensions,
+        )?;
+        Ok(EmbedResult {
+            vectors,
+            usage: result.usage,
+        })
     }
 }
 
@@ -291,25 +440,33 @@ impl EmbeddingModel for LlamaCppEmbeddingModel {
                 usage: None,
             });
         }
-        let texts: Vec<String> = texts.iter().map(|s| s.to_string()).collect();
-
-        // One breaker call covers tokenize + embed. Deterministic input-size
-        // rejections (`InferenceError`, produced only by `map_llamacpp_status`)
-        // are a configuration problem, not a server outage, so they are
-        // returned as `Ok(Err(..))` from the closure — the breaker sees a
-        // success and stays closed — and flattened here.
-        self.cb
-            .call(move || async move {
-                match self.embed_pipeline(&texts).await {
-                    Err(e @ RuntimeError::InferenceError(_)) => Ok(Err(e)),
-                    other => other.map(Ok),
-                }
-            })
-            .await?
+        let mut vectors = Vec::with_capacity(texts.len());
+        let mut usage = None;
+        // Chunks go one at a time, in order (see "Batching" above). One
+        // breaker call covers a chunk's tokenize + embed. Deterministic
+        // input-size rejections (`InferenceError`, produced only by
+        // `map_llamacpp_status`) are a configuration problem, not a server
+        // outage, so they are returned as `Ok(Err(..))` from the closure —
+        // the breaker sees a success and stays closed — and flattened here.
+        for chunk in texts.chunks(self.cfg.max_batch_inputs) {
+            let chunk: Vec<String> = chunk.iter().map(|s| s.to_string()).collect();
+            let result = self
+                .cb
+                .call(move || async move {
+                    match self.embed_pipeline(&chunk).await {
+                        Err(e @ RuntimeError::InferenceError(_)) => Ok(Err(e)),
+                        other => other.map(Ok),
+                    }
+                })
+                .await??;
+            vectors.extend(result.vectors);
+            usage = merge_usage(usage, result.usage);
+        }
+        Ok(EmbedResult { vectors, usage })
     }
 
     fn dimensions(&self) -> u32 {
-        self.cfg.dimensions
+        self.cfg.output_dimensions.unwrap_or(self.cfg.dimensions)
     }
 }
 
@@ -446,6 +603,100 @@ mod tests {
             Value::String("hi".into())
         );
         assert_eq!(EmbedInput::Tokens(vec![1, 2]).to_json(), json!([1, 2]));
+    }
+
+    // --- batching and Matryoshka options -------------------------------------
+
+    #[test]
+    fn config_defaults_batching_and_leaves_output_dimensions_unset() {
+        let cfg = EmbedConfig::from_options(&options()).unwrap();
+        assert_eq!(cfg.max_batch_inputs, DEFAULT_MAX_BATCH_INPUTS);
+        assert_eq!(cfg.output_dimensions, None);
+    }
+
+    #[test]
+    fn config_reads_output_dimensions_and_max_batch_inputs() {
+        let mut o = options();
+        o["output_dimensions"] = json!(128);
+        o["max_batch_inputs"] = json!(3);
+        let cfg = EmbedConfig::from_options(&o).unwrap();
+        assert_eq!(cfg.output_dimensions, Some(128));
+        assert_eq!(cfg.max_batch_inputs, 3);
+        // Equal to the server width is allowed (a no-op cut).
+        o["output_dimensions"] = json!(384);
+        assert_eq!(
+            EmbedConfig::from_options(&o).unwrap().output_dimensions,
+            Some(384)
+        );
+    }
+
+    #[test]
+    fn config_rejects_bad_output_dimensions_and_max_batch_inputs() {
+        for (key, value, needle) in [
+            ("output_dimensions", json!(385), "must not exceed"),
+            ("output_dimensions", json!(0), "positive integer"),
+            ("output_dimensions", json!("128"), "positive integer"),
+            ("max_batch_inputs", json!(0), "positive integer"),
+            ("max_batch_inputs", json!(-1), "positive integer"),
+        ] {
+            let mut o = options();
+            o[key] = value;
+            let err = EmbedConfig::from_options(&o).expect_err("must fail");
+            match err {
+                RuntimeError::Config(msg) => {
+                    assert!(msg.contains(key) && msg.contains(needle), "{msg}")
+                }
+                other => panic!("expected Config, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn truncate_and_normalize_cuts_and_renormalizes() {
+        let mut v = vec![3.0, 4.0, 12.0];
+        truncate_and_normalize(&mut v, 2);
+        assert_eq!(v.len(), 2);
+        assert!(
+            (v[0] - 0.6).abs() < 1e-6 && (v[1] - 0.8).abs() < 1e-6,
+            "{v:?}"
+        );
+        let norm: f32 = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+        assert!((norm - 1.0).abs() < 1e-6);
+
+        let mut zeros = vec![0.0; 4];
+        truncate_and_normalize(&mut zeros, 2);
+        assert_eq!(zeros, vec![0.0, 0.0]);
+    }
+
+    #[test]
+    fn finish_vectors_checks_the_server_width_before_cutting() {
+        let out = finish_vectors(vec![vec![1.0, 1.0, 1.0, 1.0]], 4, Some(2)).unwrap();
+        assert_eq!(out[0].len(), 2);
+        let s = std::f32::consts::FRAC_1_SQRT_2;
+        assert!((out[0][0] - s).abs() < 1e-6);
+
+        // No cut when unset or equal to the server width; values untouched.
+        let raw = vec![vec![1.0, 2.0, 3.0, 4.0]];
+        assert_eq!(finish_vectors(raw.clone(), 4, None).unwrap(), raw);
+        assert_eq!(finish_vectors(raw.clone(), 4, Some(4)).unwrap(), raw);
+
+        // A wrong server width is an error even when a cut would hide it.
+        let err = finish_vectors(vec![vec![1.0; 3]], 4, Some(2)).unwrap_err();
+        assert!(err.to_string().contains("embedding_dimensions"), "{err}");
+    }
+
+    #[test]
+    fn merge_usage_sums_and_keeps_none_only_when_both_are_none() {
+        let u = |p, t| TokenUsage {
+            prompt_tokens: p,
+            completion_tokens: 0,
+            total_tokens: t,
+        };
+        assert!(merge_usage(None, None).is_none());
+        let m = merge_usage(Some(u(2, 3)), None).unwrap();
+        assert_eq!((m.prompt_tokens, m.total_tokens), (2, 3));
+        let m = merge_usage(Some(u(2, 3)), Some(u(5, 7))).unwrap();
+        assert_eq!((m.prompt_tokens, m.total_tokens), (7, 10));
     }
 
     // --- dimension validation -----------------------------------------------

@@ -8,6 +8,7 @@
 //! | task | module | endpoint |
 //! |------|--------|----------|
 //! | [`ModelTask::Embed`] | [`embed`] | `POST /v1/embeddings` + native `/tokenize` |
+//! | [`ModelTask::EmbedMultimodal`] | [`embed_multimodal`] | `POST /v1/embeddings` with typed content parts |
 //! | [`ModelTask::Generate`] | [`chat`] | `POST /v1/chat/completions` |
 //! | [`ModelTask::Rerank`] | [`rerank`] | `POST /v1/rerank` |
 //! | [`ModelTask::DocumentExtract`] | [`docs`] | `POST /v1/chat/completions` |
@@ -35,11 +36,13 @@
 mod chat;
 mod docs;
 mod embed;
+mod embed_multimodal;
 mod rerank;
 
 pub use chat::LlamaCppGeneratorModel;
 pub use docs::LlamaCppDocumentExtractor;
 pub use embed::LlamaCppEmbeddingModel;
+pub use embed_multimodal::LlamaCppMultimodalEmbeddingModel;
 pub use rerank::LlamaCppRerankerModel;
 
 use crate::api::{ModelAliasSpec, ModelTask};
@@ -47,7 +50,7 @@ use crate::error::{Result, RuntimeError};
 use crate::provider::remote_common::RemoteProviderBase;
 use crate::traits::{
     DocumentExtractionModel, EmbeddingModel, GeneratorModel, LoadedModelHandle, ModelProvider,
-    ProviderCapabilities, ProviderHealth, RerankerModel,
+    MultimodalEmbeddingModel, ProviderCapabilities, ProviderHealth, RerankerModel,
 };
 use async_trait::async_trait;
 use reqwest::Client;
@@ -112,6 +115,7 @@ impl ModelProvider for RemoteLlamaCppProvider {
                 ModelTask::Generate,
                 ModelTask::Rerank,
                 ModelTask::DocumentExtract,
+                ModelTask::EmbedMultimodal,
             ],
         }
     }
@@ -126,6 +130,17 @@ impl ModelProvider for RemoteLlamaCppProvider {
                     embed::EmbedConfig::from_options(&spec.options)?,
                 );
                 let handle: Arc<dyn EmbeddingModel> = Arc::new(model);
+                Ok(Arc::new(handle) as LoadedModelHandle)
+            }
+            ModelTask::EmbedMultimodal => {
+                let model = embed_multimodal::LlamaCppMultimodalEmbeddingModel::new(
+                    self.base.client.clone(),
+                    self.base.circuit_breaker_for(spec),
+                    spec.model_id.clone(),
+                    spec.alias.clone(),
+                    embed_multimodal::EmbedMultimodalConfig::from_options(&spec.options)?,
+                );
+                let handle: Arc<dyn MultimodalEmbeddingModel> = Arc::new(model);
                 Ok(Arc::new(handle) as LoadedModelHandle)
             }
             ModelTask::Generate => {
@@ -368,8 +383,14 @@ pub(crate) enum LlamaCppErrorKind {
     ExceedsContext,
     /// The endpoint exists but this server process was not started with the
     /// flag that enables it — `/rerank` without `--reranking`, for instance.
-    /// HTTP 501 in current builds.
+    /// HTTP 501 in current builds. Also an image, audio or video part sent to
+    /// a server started without `--mmproj`, which current builds answer with
+    /// HTTP 500 "image input is not supported".
     NotSupported,
+    /// A media part the server could not decode (corrupt bytes, or a format
+    /// its decoder lacks): HTTP 500 "Failed to load image or audio file" in
+    /// current builds. The same bytes fail every time.
+    MediaRejected,
     /// Anything else.
     Other,
 }
@@ -399,8 +420,13 @@ pub(crate) fn classify_error_body(body: &str) -> (LlamaCppErrorKind, String) {
         || lower.contains("exceeds the available context size")
     {
         LlamaCppErrorKind::ExceedsContext
-    } else if err_type == "not_supported_error" || lower.contains("does not support") {
+    } else if err_type == "not_supported_error"
+        || lower.contains("does not support")
+        || lower.contains("input is not supported")
+    {
         LlamaCppErrorKind::NotSupported
+    } else if lower.contains("failed to load image or audio") {
+        LlamaCppErrorKind::MediaRejected
     } else {
         LlamaCppErrorKind::Other
     };
@@ -446,6 +472,10 @@ pub(crate) fn map_llamacpp_status(
         }
         LlamaCppErrorKind::NotSupported => RuntimeError::InferenceError(format!(
             "llama.cpp server rejected the request: {}",
+            message
+        )),
+        LlamaCppErrorKind::MediaRejected => RuntimeError::InferenceError(format!(
+            "llama.cpp server could not decode a media input: {}",
             message
         )),
         LlamaCppErrorKind::Other => match status {
@@ -514,7 +544,8 @@ mod tests {
                 ModelTask::Embed,
                 ModelTask::Generate,
                 ModelTask::Rerank,
-                ModelTask::DocumentExtract
+                ModelTask::DocumentExtract,
+                ModelTask::EmbedMultimodal
             ]
         );
         assert!(matches!(p.health().await, ProviderHealth::Healthy));
@@ -562,6 +593,48 @@ mod tests {
             .unwrap();
         let model = handle.downcast_ref::<Arc<dyn GeneratorModel>>().unwrap();
         assert_eq!(model.model_id(), "smolvlm");
+    }
+
+    #[tokio::test]
+    async fn load_embed_multimodal_yields_a_multimodal_embedder_handle() {
+        use crate::traits::Modality;
+        let p = RemoteLlamaCppProvider::new();
+        let handle = p
+            .load(&spec(
+                "embed-mm/eg2",
+                ModelTask::EmbedMultimodal,
+                "embeddinggemma-2",
+                json!({
+                    "base_url": "http://127.0.0.1:8081/v1",
+                    "embedding_dimensions": 768,
+                    "output_dimensions": 256,
+                    "modalities": ["text", "image"]
+                }),
+            ))
+            .await
+            .unwrap();
+        let model = handle
+            .downcast_ref::<Arc<dyn MultimodalEmbeddingModel>>()
+            .unwrap();
+        assert_eq!(model.model_id(), "embeddinggemma-2");
+        assert_eq!(model.dimensions(), 256);
+        assert_eq!(
+            model.supported_modalities(),
+            &[Modality::Text, Modality::Image]
+        );
+
+        // Missing width fails at load too.
+        let err = p
+            .load(&spec(
+                "embed-mm/eg2",
+                ModelTask::EmbedMultimodal,
+                "embeddinggemma-2",
+                json!({ "base_url": "http://127.0.0.1:8081/v1" }),
+            ))
+            .await
+            .err()
+            .unwrap();
+        assert!(err.to_string().contains("embedding_dimensions"), "{err}");
     }
 
     #[tokio::test]
@@ -829,6 +902,31 @@ mod tests {
         assert!(!e.is_retryable(), "{e:?}");
         // The server's own advice is the useful part, so keep it.
         assert!(e.to_string().contains("--reranking"), "{e}");
+    }
+
+    /// Bodies recorded from llama-server build 13368: media sent to a server
+    /// without `--mmproj`, and media it cannot decode. Both are permanent, so
+    /// neither may be retried or count against the breaker.
+    #[test]
+    fn media_rejections_are_not_retryable() {
+        let no_mmproj = r#"{"error":{"code":500,"message":"image input is not supported - hint: if this is unexpected, you may need to provide the mmproj","type":"server_error"}}"#;
+        assert_eq!(
+            classify_error_body(no_mmproj).0,
+            LlamaCppErrorKind::NotSupported
+        );
+        let e = map_llamacpp_status(500, no_mmproj, None);
+        assert!(matches!(e, RuntimeError::InferenceError(_)), "{e:?}");
+        assert!(!e.is_retryable(), "{e:?}");
+        assert!(e.to_string().contains("mmproj"), "{e}");
+
+        let undecodable = r#"{"error":{"code":500,"message":"Failed to load image or audio file","type":"server_error"}}"#;
+        assert_eq!(
+            classify_error_body(undecodable).0,
+            LlamaCppErrorKind::MediaRejected
+        );
+        let e = map_llamacpp_status(500, undecodable, None);
+        assert!(matches!(e, RuntimeError::InferenceError(_)), "{e:?}");
+        assert!(!e.is_retryable(), "{e:?}");
     }
 
     #[test]

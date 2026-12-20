@@ -62,7 +62,7 @@ helpers (`max_sim`, `colbert_rerank`, `sparse_dot`) in one `use`.
 | `remote/voyageai` | `embed`, `rerank` | `provider-voyageai` |
 | `remote/cohere` | `embed`, `rerank`, `generate`, `embed_multimodal` | `provider-cohere` |
 | `remote/azure-openai` | `embed`, `generate` | `provider-azure-openai` |
-| `remote/llamacpp` | `embed` (llama.cpp `llama-server`, tokenizer-aware truncation), `generate` (text and vision), `rerank`, `document_extract` | `provider-llamacpp` |
+| `remote/llamacpp` | `embed` (llama.cpp `llama-server`, tokenizer-aware truncation, Matryoshka sizes), `embed_multimodal` (text, image, audio; EmbeddingGemma 2), `generate` (text and vision), `rerank`, `document_extract` | `provider-llamacpp` |
 
 ## Installation
 
@@ -245,7 +245,7 @@ Default remote credential env vars:
 | `remote/voyageai` | `VOYAGE_API_KEY` | None |
 | `remote/cohere` | `CO_API_KEY` | None |
 | `remote/azure-openai` | `AZURE_OPENAI_API_KEY` | `resource_name` option |
-| `remote/llamacpp` | none (optional `api_key_env`) | `base_url` option; `max_input_tokens` and `embedding_dimensions` for `embed`; optional `style` for `document_extract` |
+| `remote/llamacpp` | none (optional `api_key_env`) | `base_url` option; `max_input_tokens` and `embedding_dimensions` for `embed`; `embedding_dimensions` for `embed_multimodal`; optional `style` for `document_extract` |
 
 ## CLI Prefetch Utility
 

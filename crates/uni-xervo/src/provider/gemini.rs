@@ -1,12 +1,14 @@
 use crate::api::{ModelAliasSpec, ModelTask};
 use crate::error::{Result, RuntimeError};
 use crate::provider::remote_common::{
-    RemoteProviderBase, build_google_generate_payload, check_http_status, resolve_api_key,
+    RemoteProviderBase, build_google_generate_payload, check_http_status, encode_pcm_to_wav,
+    resolve_api_key,
 };
 use crate::traits::{
     AudioInput, EmbedResult, EmbeddingModel, GenerationOptions, GenerationResult, GeneratorModel,
     ImageInput, LoadedModelHandle, Message, Modality, ModelProvider, MultimodalBlock,
     MultimodalEmbeddingModel, MultimodalInput, ProviderCapabilities, ProviderHealth, TokenUsage,
+    VideoInput,
 };
 use async_trait::async_trait;
 use base64::Engine;
@@ -400,56 +402,30 @@ impl GeminiMultimodalEmbeddingModel {
                 }
                 MultimodalBlock::Audio(AudioInput::Pcm {
                     sample_rate,
+                    channels,
                     samples,
-                    ..
                 }) => {
                     // Build a minimal 16-bit PCM WAV in memory so the API
-                    // receives a self-describing container. Mono assumption
-                    // matches the typical embedding pipeline; multi-channel
-                    // callers should encode upstream and use Bytes.
-                    let wav_bytes = encode_pcm_to_wav(*sample_rate, samples);
+                    // receives a self-describing container. Multi-channel
+                    // input is averaged to mono.
+                    let wav_bytes = encode_pcm_to_wav(*sample_rate, *channels, samples);
                     let b64 = base64::engine::general_purpose::STANDARD.encode(&wav_bytes);
                     json!({
                         "inline_data": { "mime_type": "audio/wav", "data": b64 }
                     })
                 }
+                MultimodalBlock::Video(VideoInput::Url(url)) => json!({
+                    "file_data": { "file_uri": url }
+                }),
+                MultimodalBlock::Video(VideoInput::Bytes { data, media_type }) => {
+                    let b64 = base64::engine::general_purpose::STANDARD.encode(data);
+                    json!({
+                        "inline_data": { "mime_type": media_type, "data": b64 }
+                    })
+                }
             })
             .collect()
     }
-}
-
-/// Encode a slice of f32 PCM samples into a 16-bit mono WAV byte buffer.
-///
-/// Kept inline because Gemini is currently the only consumer; a shared
-/// audio-encode helper can land alongside PR-4 (whisper-cpp) which needs
-/// the inverse operation.
-fn encode_pcm_to_wav(sample_rate: u32, samples: &[f32]) -> Vec<u8> {
-    let bits_per_sample: u16 = 16;
-    let channels: u16 = 1;
-    let byte_rate = sample_rate * (bits_per_sample as u32) * (channels as u32) / 8;
-    let block_align = channels * bits_per_sample / 8;
-    let data_size = (samples.len() as u32) * (bits_per_sample as u32) * (channels as u32) / 8;
-
-    let mut buf = Vec::with_capacity(44 + data_size as usize);
-    buf.extend_from_slice(b"RIFF");
-    buf.extend_from_slice(&(36 + data_size).to_le_bytes());
-    buf.extend_from_slice(b"WAVE");
-    buf.extend_from_slice(b"fmt ");
-    buf.extend_from_slice(&16u32.to_le_bytes()); // fmt chunk size
-    buf.extend_from_slice(&1u16.to_le_bytes()); // PCM format
-    buf.extend_from_slice(&channels.to_le_bytes());
-    buf.extend_from_slice(&sample_rate.to_le_bytes());
-    buf.extend_from_slice(&byte_rate.to_le_bytes());
-    buf.extend_from_slice(&block_align.to_le_bytes());
-    buf.extend_from_slice(&bits_per_sample.to_le_bytes());
-    buf.extend_from_slice(b"data");
-    buf.extend_from_slice(&data_size.to_le_bytes());
-    for &sample in samples {
-        let clamped = sample.clamp(-1.0, 1.0);
-        let s = (clamped * i16::MAX as f32) as i16;
-        buf.extend_from_slice(&s.to_le_bytes());
-    }
-    buf
 }
 
 #[async_trait]
@@ -546,6 +522,47 @@ mod tests {
     use std::time::Duration;
 
     static ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+    #[test]
+    fn multimodal_parts_cover_video_bytes_and_url() {
+        let input = MultimodalInput {
+            blocks: vec![
+                MultimodalBlock::Video(VideoInput::Bytes {
+                    data: vec![1, 2, 3],
+                    media_type: "video/mp4".into(),
+                }),
+                MultimodalBlock::Video(VideoInput::Url("gs://bucket/clip.mp4".into())),
+            ],
+        };
+        let parts = GeminiMultimodalEmbeddingModel::input_to_parts(&input);
+        assert_eq!(
+            parts,
+            vec![
+                json!({ "inline_data": { "mime_type": "video/mp4", "data": "AQID" } }),
+                json!({ "file_data": { "file_uri": "gs://bucket/clip.mp4" } }),
+            ]
+        );
+    }
+
+    #[test]
+    fn multimodal_parts_encode_stereo_pcm_as_mono_wav() {
+        let input = MultimodalInput {
+            blocks: vec![MultimodalBlock::Audio(AudioInput::Pcm {
+                sample_rate: 16_000,
+                channels: 2,
+                samples: vec![0.5, 0.5, -0.5, -0.5],
+            })],
+        };
+        let parts = GeminiMultimodalEmbeddingModel::input_to_parts(&input);
+        assert_eq!(parts[0]["inline_data"]["mime_type"], json!("audio/wav"));
+        let b64 = parts[0]["inline_data"]["data"].as_str().unwrap();
+        let wav = base64::engine::general_purpose::STANDARD
+            .decode(b64)
+            .unwrap();
+        // Two stereo frames become two mono samples.
+        assert_eq!(wav.len(), 44 + 4);
+        assert_eq!(u16::from_le_bytes([wav[22], wav[23]]), 1);
+    }
 
     fn spec(alias: &str, task: ModelTask, model_id: &str) -> ModelAliasSpec {
         ModelAliasSpec {
