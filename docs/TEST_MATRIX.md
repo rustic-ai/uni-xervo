@@ -19,6 +19,8 @@ add a platform, run `scripts/acceptance.sh <target>` there and copy its
 | Linux x86_64 (Intel Core Ultra 9 185H) | `cpu` | 2026-11-19 | `c371778` + the fixes below | 14 | 0 | 0 |
 | Linux x86_64 + NVIDIA RTX 4070 Laptop (8 GB) | `cuda` | 2026-11-19 | `c371778` + the fixes below | 15 | 0 | 0 |
 | Windows Server 2022 x86_64 (Azure D16s_v5, Xeon Platinum 8370C) | `cpu` | 2026-11-19 | `b793542` | 14 | 0 | 0 |
+| Linux x86_64, Ubuntu 24.04 (Azure D16s_v7, Xeon 6973P-C) | `cpu` | 2026-12-20 | `e17083f`; kniv suites ‡ rerun at `9e06cc9` | 17 | 0 | 0 |
+| Windows Server 2022 x86_64 (Azure D16s_v7, Xeon 6973P-C) | `cpu` | 2026-12-20 | `e17083f`; kniv suites ‡ rerun at `9e06cc9` | 17 | 0 | 0 |
 
 At `0313805` the Mac runs failed the kniv v7 UltraBERT goldens on both
 targets and `onnx-models` on `coreml`; the suites marked † were rerun after
@@ -31,6 +33,14 @@ The macOS runs used Rust 1.100.0 and macOS's own `/bin/bash` 3.2.57 for
 `ort` 2.0.0-rc.15 ONNX Runtime binding, with the models listed under
 [Models](#models), and `ORT_DYLIB_PATH` naming the ONNX Runtime 1.31.1
 wheel's library (`libonnxruntime.1.31.1.dylib` on macOS).
+
+At `e17083f` the D16s_v7 runs failed `nlp-kniv-v8` on both machines (11 of
+249 `q8e` decisions against the darwin-arm64 goldens) and `nlp-kniv-v7-exact`
+on Linux (6 of 834 on the goldens' own library), and the Windows gate failed
+clippy; the suites marked ‡ passed after the fixes under
+[Azure D16s_v7](#azure-d16s_v7-xeon-6973p-c) in Known issues. These are the
+first runs on a CPU with AMX: the earlier Windows run was on a D16s_v5 (Xeon
+Platinum 8370C, AVX-512 VNNI, no AMX) and the Linux laptop has no AVX-512.
 
 The first Linux `cuda` runs passed every suite while several models ran on
 CPU; see [Linux / CUDA](#linux--cuda-gpu-cuda) under Known issues for why,
@@ -138,6 +148,75 @@ which enables `ep-skip-dynamic` and `nlp-kniv-v7-exact`.
 | `ep-reporting` | pass | 7 / 0 / 0 | 0 s | 0.1 GiB |
 | `ep-skip-dynamic` (ONNX Runtime 1.31.1 wheel library) | pass | 2 / 0 / 0 | 0 s | 0.1 GiB |
 | `whisper` | pass | 1 / 0 / 0 | 1 s | 0.2 GiB |
+
+## Linux x86_64 (Azure D16s_v7), `cpu`
+
+Ubuntu 24.04 on an Azure `Standard_D16s_v7` (16 vCPU, 64 GB, Intel Xeon
+6973P-C with AVX-512 and AMX), Rust 1.100.1, mold, cmake, clang and bash 5.
+`ORT_DYLIB_PATH` named the ONNX Runtime 1.31.1 wheel's
+`libonnxruntime.so.1.31.1`, the library the kniv v7 goldens record. The full
+matrix ran at `e17083f`; the kniv suites ‡ were rerun at `9e06cc9`, with the
+per-commit gate (fmt, clippy `-D warnings`, `cargo test --workspace`: 1182
+passed, 0 failed).
+
+| Suite | Result | Tests passed / failed / skipped | Time | Peak RSS |
+|---|---|---|---|---|
+| `onnx-models` | pass | 11 / 0 / 0 | 12 s | 6.4 GiB |
+| `onnx-hf-download` | pass | 2 / 0 / 0 | 5 s | 0.9 GiB |
+| `rerank` | pass | 2 / 0 / 0 | 3 s | 0.2 GiB |
+| `sparse` | pass | 4 / 0 / 0 | 9 s | 1.9 GiB |
+| `multi-vector` | pass | 6 / 0 / 0 | 7 s | 2.0 GiB |
+| `hybrid-bge-m3` | pass | 3 / 0 / 0 | 10 s | 4.5 GiB |
+| `ocr` | pass | 3 / 0 / 0 | 5 s | 0.5 GiB |
+| `pdf-to-ocr` | pass | 1 / 0 / 0 | 2 s | 0.6 GiB |
+| `nlp-kniv-v7` ‡ (UltraBERT linux-x86_64 goldens, tolerant: 5 of 834 differ, 0.60%) | pass | 4 / 0 / 0 | 19 s | 4.0 GiB |
+| `nlp-kniv-v7-deberta` ‡ (DeBERTa, tolerant: 4 of 734 differ, 0.54%) | pass | 4 / 0 / 0 | 27 s | 11.9 GiB |
+| `nlp-kniv-v7-exact` ‡ (the goldens' library, tolerant on CPU class `amx` against `avxvnni`: 6 of 834 differ, 0.72%) | pass | 1 / 0 / 0 | 9 s | 2.3 GiB |
+| `nlp-kniv-v8` ‡ (`q8e`, exact against the linux-x86_64 `amx` set: 0 of 248 differ) | pass | 9 / 0 / 0 | 11 s | 1.3 GiB |
+| `nlp-kniv-v8-fp32` ‡ (tolerant against the darwin-arm64 set: 0 of 253 differ) | pass | 9 / 0 / 0 | 10 s | 2.4 GiB |
+| `nlp-kniv-v8.0` ‡ (no goldens for `v8.0`: the golden test skips) | pass | 9 / 0 / 1 | 6 s | 1.5 GiB |
+| `ep-reporting` | pass | 7 / 0 / 0 | 0 s | 0.1 GiB |
+| `ep-skip-dynamic` (ONNX Runtime 1.31.1 wheel library) | pass | 2 / 0 / 0 | 0 s | 0.1 GiB |
+| `whisper` | pass | 1 / 0 / 0 | 2 s | 0.2 GiB |
+
+At `e17083f`, `nlp-kniv-v8` failed with `compared 249 decisions, 11 differ
+(budget 1)` and `nlp-kniv-v7-exact` with `6 of 834 decisions differ (0.72%)`
+in exact mode. Against the darwin-arm64 `q8e` set the tolerant comparison
+now gives `compared 249 decisions, 1 differ (budget 1)`.
+
+## Windows x86_64 (Azure D16s_v7), `cpu`
+
+Windows Server 2022 on an Azure `Standard_D16s_v7` (the same CPU as the Linux
+run above), with the MSVC 2022 Build Tools, Rust 1.100.1, cmake 4.5.2, LLVM
+23.1.7 and Git for Windows' bash, so no peak RSS. `ORT_DYLIB_PATH` named the
+ONNX Runtime 1.31.1 wheel's `onnxruntime.dll`. The full matrix ran at
+`e17083f`; the kniv suites ‡ were rerun at `9e06cc9`, with the per-commit
+gate (fmt, clippy `-D warnings`, `cargo test --workspace`: 1180 passed, 0
+failed).
+
+| Suite | Result | Tests passed / failed / skipped | Time |
+|---|---|---|---|
+| `onnx-models` | pass | 11 / 0 / 0 | 176 s |
+| `onnx-hf-download` | pass | 2 / 0 / 0 | 45 s |
+| `rerank` | pass | 2 / 0 / 0 | 39 s |
+| `sparse` | pass | 4 / 0 / 0 | 54 s |
+| `multi-vector` | pass | 6 / 0 / 0 | 86 s |
+| `hybrid-bge-m3` | pass | 3 / 0 / 0 | 48 s |
+| `ocr` | pass | 3 / 0 / 0 | 42 s |
+| `pdf-to-ocr` | pass | 1 / 0 / 0 | 36 s |
+| `nlp-kniv-v7` ‡ (UltraBERT linux-x86_64 goldens, tolerant: 5 of 834 differ, 0.60%) | pass | 4 / 0 / 0 | 60 s |
+| `nlp-kniv-v7-deberta` ‡ (DeBERTa, tolerant: 3 of 745 differ, 0.40%) | pass | 4 / 0 / 0 | 73 s |
+| `nlp-kniv-v7-exact` ‡ (tolerant, not the goldens' library: 6 of 834 differ, 0.72%) | pass | 1 / 0 / 0 | 13 s |
+| `nlp-kniv-v8` ‡ (`q8e`, exact against the linux-x86_64 `amx` set: 0 of 248 differ) | pass | 9 / 0 / 0 | 53 s |
+| `nlp-kniv-v8-fp32` ‡ (tolerant against the darwin-arm64 set: 0 of 253 differ) | pass | 9 / 0 / 0 | 52 s |
+| `nlp-kniv-v8.0` ‡ (no goldens for `v8.0`: the golden test skips) | pass | 9 / 0 / 1 | 46 s |
+| `ep-reporting` | pass | 7 / 0 / 0 | 35 s |
+| `ep-skip-dynamic` (ONNX Runtime 1.31.1 wheel's `onnxruntime.dll`) | pass | 2 / 0 / 0 | 1 s |
+| `whisper` | pass | 1 / 0 / 0 | 7 s |
+
+At `e17083f`, `nlp-kniv-v8` failed with `compared 249 decisions, 11 differ
+(budget 1)`, the same decisions as on Linux, and clippy failed the gate (an
+unused variable, below). Times include part of each suite's compile.
 
 ## Linux x86_64, `cuda`
 
@@ -261,6 +340,50 @@ the per-commit gate failed two unit tests, both fixed:
 The kniv v7 goldens stay within budget on Windows x86_64 (0.60% and 0.40%),
 so it needs no golden set of its own.
 
+### Azure D16s_v7 (Xeon 6973P-C)
+
+Found by the `e17083f` runs on Linux and Windows, the first on a CPU with
+AMX:
+
+- **kniv v8 `q8e` goldens differ by CPU.** Against the darwin-arm64 goldens,
+  11 of 249 decisions differed, identically on both OSes: 10 fact margins
+  beyond 0.05 (up to 0.38) and one fact, `LOC:"press line 2" | located in |
+  LOC:"east bay"` in `w-batch-log` (margin 0.166 on darwin-arm64), missing.
+  `fp32` matched exactly (0 of 253). `kniv-cli` at the vendored commit, run
+  on this CPU on one thread, drops the same fact and gives the same margins
+  as this crate, so it is the CPU's INT8 kernels, not the wrapper. The
+  linux-x86_64 `q8e` goldens recorded there
+  (`tests/fixtures/kniv-v8/tiny-v8.1.1/q8e/linux-x86_64/`) match exactly on
+  Linux and on Windows (0 of 248). The test now picks the set recorded on the
+  same architecture and CPU class and compares it exactly; elsewhere it
+  compares against the darwin-arm64 set tolerantly (margins within 0.5, one
+  decision of these sets), which gives 1 of 249 here. The `fp32` outputs of
+  `kniv-cli` were byte-identical to the darwin-arm64 ones, so `fp32` keeps
+  one set.
+- **kniv v7 exact mode failed on Linux on the goldens' own library.** The
+  1.31.1 wheel library with the goldens' SHA-256 differed in 6 of 834
+  UltraBERT decisions: ONNX Runtime picks its INT8 kernels by instruction
+  set, and the linux-x86_64 goldens are reproduced exactly by an AVX-VNNI CPU
+  without AVX-512. `provenance.json` now records the CPU class (`cpu_class`;
+  `avxvnni` for those goldens), and exact mode also requires this CPU's class
+  to match; here (`amx`) the suite runs tolerant and says why.
+- **clippy failed on Windows:** an unused variable in a Unix-only test setup
+  in `hf.rs` (`concurrent_processes_resolve_hashed_paths`). Fixed.
+- **`llama-server` needs `ffprobe` and `ffmpeg` on its `PATH` for video.**
+  Without them it logs "failed to launch ffprobe" and rejects every clip as
+  undecodable, so `test_llamacpp_remote_multimodal_embedding` failed on its
+  video case on both machines (b13549), while images and audio passed. It
+  passed on Linux after `apt install ffmpeg`, and on Windows with the
+  FFmpeg-Builds `ffmpeg-master-latest-win64-gpl` build (linked from
+  ffmpeg.org's download page, SHA-256 checked) on `PATH`; the official
+  Windows llama.cpp builds do not include them. Now documented.
+- **mold is required on Linux.** `.cargo/config.toml` links Linux builds
+  with mold; DEVELOPMENT.md and TESTING.md now say so.
+- **A skipped v8 golden comparison counted as a pass.** For `v8.0`, which
+  has no goldens, the test printed "No goldens at ...; skipping", which
+  `scripts/acceptance.sh` does not count. It now prints `Skipping test - no
+  goldens at ...`, shown as 1 skipped.
+
 ### Linux / CUDA (`gpu-cuda`)
 
 Each of these let a `cuda` run pass while models ran on CPU, before the
@@ -328,15 +451,20 @@ runs are recorded.
 |---|---|---|---|---|---|
 | macOS arm64, Metal | `llama-server` b13368 (Homebrew), `--mmproj mmproj-BF16.gguf`, plus a text-only server | EmbeddingGemma 2 Q8_0 (`unsloth/embeddinggemma-2-GGUF`) | 2026-12-20 | 0cb2860 | pass, including video and the no-mmproj rejection; `test_llamacpp_remote_embedding` also passes against the same model |
 | macOS arm64, Metal | `llama-server` b13368 (Homebrew), the documented `-c 8192 -b 8192 -ub 8192 --parallel 1` commands, with and without `--mmproj mmproj-BF16.gguf` | EmbeddingGemma 2 Q8_0 (`unsloth/embeddinggemma-2-GGUF`) | 2026-12-20 | 528a04b | pass, including WAV bytes, video, the no-mmproj rejection, and hieroglyph truncation in `test_llamacpp_remote_embedding` (`LLAMACPP_MAX_INPUT_TOKENS=2048`); also passes on `-c 8192 -b 2048 -ub 2048` |
-| Linux x86_64, CPU | `llama-server` b11457 or later, `--mmproj` | EmbeddingGemma 2 Q8_0 | | | not run yet |
+| Linux x86_64, CPU (Azure D16s_v7) | `llama-server` b13549, `--mmproj mmproj-BF16.gguf`, plus a text-only server | EmbeddingGemma 2 Q8_0 (`unsloth/embeddinggemma-2-GGUF`) | 2026-12-20 | e17083f | pass after `apt install ffmpeg`, including video and the no-mmproj rejection; before it the video case failed (no `ffprobe`) |
+| Windows x86_64, CPU (Azure D16s_v7) | `llama-server` b13549 (official Windows build), the documented `-c 8192 -b 8192 -ub 8192 --parallel 1` commands, with and without `--mmproj mmproj-BF16.gguf` | EmbeddingGemma 2 Q8_0 (`unsloth/embeddinggemma-2-GGUF`) | 2026-12-20 | 9e06cc9 | pass with FFmpeg-Builds' `ffmpeg-master-latest-win64-gpl` on the server's `PATH`, including video and the no-mmproj rejection; `test_llamacpp_remote_embedding` also passes. At e17083f, without ffmpeg, the video case failed |
 
 ## Not covered
 
 - **DirectML on Windows:** the matrix has no `directml` target, and the
   Azure subscription used had no GPU quota.
 - **Exact kniv v7 goldens beyond linux-x86_64 and darwin-arm64:** only those
-  two platforms have golden sets; elsewhere the comparison is tolerant
-  against the linux-x86_64 set (Linux on arm64 may need its own).
+  two platforms have golden sets, and the linux-x86_64 set is exact only on
+  an AVX-VNNI CPU; elsewhere the comparison is tolerant against the
+  linux-x86_64 set (Linux on arm64 may need its own).
+- **Exact kniv v8 `q8e` goldens beyond darwin-arm64 and x86_64 with AMX:**
+  other x86_64 classes (AVX-512 without AMX, AVX2) and Linux on arm64
+  compare tolerantly against the darwin-arm64 set.
 - **whisper.cpp on macOS:** needs cmake to build (`brew install cmake`).
 - **Document extraction on `local/onnx`:** there is no ONNX export of a target
   document model yet. `remote/llamacpp` serves it, and needs a running server.
