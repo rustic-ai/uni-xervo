@@ -32,6 +32,7 @@ mod image;
 mod image_embed;
 mod nlp;
 mod nlp_v7;
+mod nlp_v8;
 mod ocr;
 mod presets;
 mod raw;

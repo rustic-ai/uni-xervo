@@ -1,0 +1,10 @@
+kniv
+Copyright 2026 Dragonscale
+
+This product includes software developed by the Dragonscale Team in
+uni-xervo (https://github.com/rustic-ai/uni-xervo), licensed under the
+Apache License, Version 2.0. Copyright 2024-2026 Dragonscale Team.
+
+Files derived from uni-xervo (commit a5f2714d16d91e0cb7c75283a05d19941855383c,
+crates/uni-xervo/src/provider/local_onnx/nlp_v7/):
+- crates/kniv-core/src/text/mod.rs, crates/kniv-core/src/window.rs: from text.rs
