@@ -166,6 +166,15 @@ pub(crate) const BUNDLED_PROVIDERS: &[ProviderOptions] = &[
             task(ModelTask::Generate, &[]),
             task(ModelTask::Rerank, &[]),
             task(ModelTask::DocumentExtract, &["style"]),
+            task(
+                ModelTask::EmbedMultimodal,
+                &[
+                    "embedding_dimensions",
+                    "output_dimensions",
+                    "modalities",
+                    "max_batch_inputs",
+                ],
+            ),
         ],
     },
     ProviderOptions {
@@ -714,6 +723,10 @@ fn require_absolute_http_url(
 /// also takes `output_dimensions` (a Matryoshka size, at most
 /// `embedding_dimensions`) and `max_batch_inputs` (inputs per request).
 ///
+/// `embed_multimodal` requires `embedding_dimensions`, takes the same
+/// `output_dimensions` and `max_batch_inputs`, and takes `modalities`: a
+/// non-empty list of distinct `text`, `image`, `audio` and `video`.
+///
 /// `document_extract` takes one optional key, `style`, naming the output
 /// dialect of the loaded document VLM so the right parser is applied. Its
 /// value is checked here rather than at load, so a typo fails when the catalog
@@ -737,6 +750,9 @@ fn validate_llamacpp_options(provider_id: &str, task: ModelTask, options: &Value
     let mut required: Vec<&str> = vec!["base_url"];
     if is_embed {
         required.extend(["max_input_tokens", "embedding_dimensions"]);
+    }
+    if task == ModelTask::EmbedMultimodal {
+        required.push("embedding_dimensions");
     }
 
     let Some(map) = as_object(provider_id, options)? else {
@@ -806,6 +822,46 @@ fn validate_llamacpp_options(provider_id: &str, task: ModelTask, options: &Value
              embedding_dimensions ({})",
             output, provider_id, width
         )));
+    }
+    if let Some(value) = map.get("modalities") {
+        validate_llamacpp_modalities(provider_id, value)?;
+    }
+    Ok(())
+}
+
+/// Accepted `modalities` values for `remote/llamacpp` `embed_multimodal`.
+const LLAMACPP_MODALITIES: [&str; 4] = ["text", "image", "audio", "video"];
+
+/// `modalities`: a non-empty array of distinct, known modality names.
+fn validate_llamacpp_modalities(provider_id: &str, value: &Value) -> Result<()> {
+    let bad = |detail: String| {
+        RuntimeError::Config(format!(
+            "Option 'modalities' for provider '{}' {}",
+            provider_id, detail
+        ))
+    };
+    let items = value
+        .as_array()
+        .ok_or_else(|| bad("must be an array of strings".to_string()))?;
+    if items.is_empty() {
+        return Err(bad("must not be empty".to_string()));
+    }
+    let mut seen: Vec<&str> = Vec::with_capacity(items.len());
+    for item in items {
+        let name = item
+            .as_str()
+            .ok_or_else(|| bad("must be an array of strings".to_string()))?;
+        if !LLAMACPP_MODALITIES.contains(&name) {
+            return Err(bad(format!(
+                "has unknown value '{}'; expected one of {}",
+                name,
+                LLAMACPP_MODALITIES.join(", ")
+            )));
+        }
+        if seen.contains(&name) {
+            return Err(bad(format!("lists '{}' more than once", name)));
+        }
+        seen.push(name);
     }
     Ok(())
 }

@@ -39,6 +39,16 @@ async fn build(task: ModelTask, options: Value) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// What the error for an embed-only key names: `embedding_dimensions` is
+/// shared by both embed tasks, the rest belong to `embed` alone.
+fn embed_only_needle(key: &str) -> &'static str {
+    if key == "embedding_dimensions" {
+        "applies only to tasks 'embed', 'embed_multimodal'"
+    } else {
+        "applies only to task 'embed'"
+    }
+}
+
 fn assert_rejects(result: Result<(), String>, needle: &str) {
     match result {
         Ok(()) => panic!("expected rejection containing {needle:?}, but build succeeded"),
@@ -210,7 +220,7 @@ async fn rejects_non_string_api_key_env() {
 async fn rejects_unsupported_tasks() {
     assert_rejects(
         build(ModelTask::Raw, valid()).await,
-        "supports 'embed', 'generate', 'rerank', 'document_extract'",
+        "supports 'embed', 'generate', 'rerank', 'document_extract', 'embed_multimodal'",
     );
 }
 
@@ -268,7 +278,7 @@ async fn generate_rejects_each_embed_only_option() {
         options[key] = value;
         assert_rejects(
             build(ModelTask::Generate, options).await,
-            "applies only to task 'embed'",
+            embed_only_needle(key),
         );
     }
 }
@@ -300,7 +310,7 @@ async fn rerank_rejects_each_embed_only_option() {
         options[key] = value;
         assert_rejects(
             build(ModelTask::Rerank, options).await,
-            "applies only to task 'embed'",
+            embed_only_needle(key),
         );
     }
 }
@@ -394,7 +404,7 @@ async fn document_extract_rejects_each_embed_only_option() {
         options[key] = value;
         assert_rejects(
             build(ModelTask::DocumentExtract, options).await,
-            "applies only to task 'embed'",
+            embed_only_needle(key),
         );
     }
 }
@@ -414,4 +424,108 @@ async fn style_is_rejected_on_the_other_tasks() {
             "applies only to task 'document_extract'",
         );
     }
+}
+
+// --- embed_multimodal -----------------------------------------------------
+
+fn mm_valid() -> Value {
+    json!({
+        "base_url": "http://127.0.0.1:8081/v1",
+        "embedding_dimensions": 768
+    })
+}
+
+#[tokio::test]
+async fn embed_multimodal_accepts_the_minimal_and_the_full_option_sets() {
+    assert!(build(ModelTask::EmbedMultimodal, mm_valid()).await.is_ok());
+    let mut o = mm_valid();
+    o["output_dimensions"] = json!(256);
+    o["modalities"] = json!(["text", "image", "audio", "video"]);
+    o["max_batch_inputs"] = json!(4);
+    o["api_key_env"] = json!("LLAMACPP_KEY");
+    o["request_timeout_secs"] = json!(120);
+    assert!(build(ModelTask::EmbedMultimodal, o).await.is_ok());
+}
+
+#[tokio::test]
+async fn embed_multimodal_requires_base_url_and_embedding_dimensions() {
+    for key in ["base_url", "embedding_dimensions"] {
+        let mut o = mm_valid();
+        o.as_object_mut().unwrap().remove(key);
+        assert_rejects(
+            build(ModelTask::EmbedMultimodal, o).await,
+            &format!("Option '{key}' for provider 'remote/llamacpp' is required"),
+        );
+    }
+    assert_rejects(
+        build(ModelTask::EmbedMultimodal, Value::Null).await,
+        "requires options: base_url, embedding_dimensions",
+    );
+}
+
+#[tokio::test]
+async fn embed_multimodal_rejects_bad_modalities() {
+    for (value, needle) in [
+        (json!([]), "must not be empty"),
+        (json!("text"), "must be an array of strings"),
+        (json!([3]), "must be an array of strings"),
+        (json!(["text", "smell"]), "unknown value 'smell'"),
+        (json!(["image", "image"]), "lists 'image' more than once"),
+    ] {
+        let mut o = mm_valid();
+        o["modalities"] = value;
+        assert_rejects(build(ModelTask::EmbedMultimodal, o).await, needle);
+    }
+}
+
+#[tokio::test]
+async fn embed_multimodal_rejects_bad_sizes() {
+    for (key, value, needle) in [
+        (
+            "output_dimensions",
+            json!(769),
+            "must not exceed embedding_dimensions (768)",
+        ),
+        ("output_dimensions", json!(0), "greater than 0"),
+        ("embedding_dimensions", json!(0), "greater than 0"),
+        ("max_batch_inputs", json!(0), "greater than 0"),
+        ("max_batch_inputs", json!("8"), "positive integer"),
+    ] {
+        let mut o = mm_valid();
+        o[key] = value;
+        assert_rejects(build(ModelTask::EmbedMultimodal, o).await, needle);
+    }
+}
+
+#[tokio::test]
+async fn embed_multimodal_rejects_the_text_only_embed_options() {
+    for (key, value) in [
+        ("max_input_tokens", json!(512)),
+        ("tokenizer_base_url", json!("http://127.0.0.1:8081")),
+    ] {
+        let mut o = mm_valid();
+        o[key] = value;
+        assert_rejects(
+            build(ModelTask::EmbedMultimodal, o).await,
+            "applies only to task 'embed'",
+        );
+    }
+}
+
+#[tokio::test]
+async fn modalities_is_rejected_on_the_other_tasks() {
+    let mut o = valid();
+    o["modalities"] = json!(["text"]);
+    assert_rejects(
+        build(ModelTask::Embed, o).await,
+        "applies only to task 'embed_multimodal'",
+    );
+    assert_rejects(
+        build(
+            ModelTask::Generate,
+            json!({ "base_url": "http://127.0.0.1:8080/v1", "modalities": ["text"] }),
+        )
+        .await,
+        "applies only to task 'embed_multimodal'",
+    );
 }

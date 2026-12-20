@@ -8,6 +8,7 @@
 //! | task | module | endpoint |
 //! |------|--------|----------|
 //! | [`ModelTask::Embed`] | [`embed`] | `POST /v1/embeddings` + native `/tokenize` |
+//! | [`ModelTask::EmbedMultimodal`] | [`embed_multimodal`] | `POST /v1/embeddings` with typed content parts |
 //! | [`ModelTask::Generate`] | [`chat`] | `POST /v1/chat/completions` |
 //! | [`ModelTask::Rerank`] | [`rerank`] | `POST /v1/rerank` |
 //! | [`ModelTask::DocumentExtract`] | [`docs`] | `POST /v1/chat/completions` |
@@ -35,11 +36,13 @@
 mod chat;
 mod docs;
 mod embed;
+mod embed_multimodal;
 mod rerank;
 
 pub use chat::LlamaCppGeneratorModel;
 pub use docs::LlamaCppDocumentExtractor;
 pub use embed::LlamaCppEmbeddingModel;
+pub use embed_multimodal::LlamaCppMultimodalEmbeddingModel;
 pub use rerank::LlamaCppRerankerModel;
 
 use crate::api::{ModelAliasSpec, ModelTask};
@@ -47,7 +50,7 @@ use crate::error::{Result, RuntimeError};
 use crate::provider::remote_common::RemoteProviderBase;
 use crate::traits::{
     DocumentExtractionModel, EmbeddingModel, GeneratorModel, LoadedModelHandle, ModelProvider,
-    ProviderCapabilities, ProviderHealth, RerankerModel,
+    MultimodalEmbeddingModel, ProviderCapabilities, ProviderHealth, RerankerModel,
 };
 use async_trait::async_trait;
 use reqwest::Client;
@@ -112,6 +115,7 @@ impl ModelProvider for RemoteLlamaCppProvider {
                 ModelTask::Generate,
                 ModelTask::Rerank,
                 ModelTask::DocumentExtract,
+                ModelTask::EmbedMultimodal,
             ],
         }
     }
@@ -126,6 +130,17 @@ impl ModelProvider for RemoteLlamaCppProvider {
                     embed::EmbedConfig::from_options(&spec.options)?,
                 );
                 let handle: Arc<dyn EmbeddingModel> = Arc::new(model);
+                Ok(Arc::new(handle) as LoadedModelHandle)
+            }
+            ModelTask::EmbedMultimodal => {
+                let model = embed_multimodal::LlamaCppMultimodalEmbeddingModel::new(
+                    self.base.client.clone(),
+                    self.base.circuit_breaker_for(spec),
+                    spec.model_id.clone(),
+                    spec.alias.clone(),
+                    embed_multimodal::EmbedMultimodalConfig::from_options(&spec.options)?,
+                );
+                let handle: Arc<dyn MultimodalEmbeddingModel> = Arc::new(model);
                 Ok(Arc::new(handle) as LoadedModelHandle)
             }
             ModelTask::Generate => {
@@ -514,7 +529,8 @@ mod tests {
                 ModelTask::Embed,
                 ModelTask::Generate,
                 ModelTask::Rerank,
-                ModelTask::DocumentExtract
+                ModelTask::DocumentExtract,
+                ModelTask::EmbedMultimodal
             ]
         );
         assert!(matches!(p.health().await, ProviderHealth::Healthy));
@@ -562,6 +578,48 @@ mod tests {
             .unwrap();
         let model = handle.downcast_ref::<Arc<dyn GeneratorModel>>().unwrap();
         assert_eq!(model.model_id(), "smolvlm");
+    }
+
+    #[tokio::test]
+    async fn load_embed_multimodal_yields_a_multimodal_embedder_handle() {
+        use crate::traits::Modality;
+        let p = RemoteLlamaCppProvider::new();
+        let handle = p
+            .load(&spec(
+                "embed-mm/eg2",
+                ModelTask::EmbedMultimodal,
+                "embeddinggemma-2",
+                json!({
+                    "base_url": "http://127.0.0.1:8081/v1",
+                    "embedding_dimensions": 768,
+                    "output_dimensions": 256,
+                    "modalities": ["text", "image"]
+                }),
+            ))
+            .await
+            .unwrap();
+        let model = handle
+            .downcast_ref::<Arc<dyn MultimodalEmbeddingModel>>()
+            .unwrap();
+        assert_eq!(model.model_id(), "embeddinggemma-2");
+        assert_eq!(model.dimensions(), 256);
+        assert_eq!(
+            model.supported_modalities(),
+            &[Modality::Text, Modality::Image]
+        );
+
+        // Missing width fails at load too.
+        let err = p
+            .load(&spec(
+                "embed-mm/eg2",
+                ModelTask::EmbedMultimodal,
+                "embeddinggemma-2",
+                json!({ "base_url": "http://127.0.0.1:8081/v1" }),
+            ))
+            .await
+            .err()
+            .unwrap();
+        assert!(err.to_string().contains("embedding_dimensions"), "{err}");
     }
 
     #[tokio::test]

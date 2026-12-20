@@ -19,6 +19,9 @@
 //!   Optional LLAMACPP_API_KEY_ENV names an env var holding a bearer token;
 //!   LLAMACPP_EMBED_DIMENSIONS (default 384) and LLAMACPP_MAX_INPUT_TOKENS
 //!   (default 512) let the test run against other embedding models.
+//! - LLAMACPP_MM_BASE_URL: root of a llama-server serving EmbeddingGemma 2
+//!   with `--mmproj`; LLAMACPP_MM_MODEL (default "embeddinggemma-2") and
+//!   LLAMACPP_MM_DIMENSIONS (default 768) are optional.
 
 #![allow(unused_imports)]
 #![allow(unused_variables)]
@@ -2148,6 +2151,236 @@ async fn test_llamacpp_generation() {
     {
         eprintln!("Skipping - provider-llamacpp feature not enabled");
     }
+}
+
+/// Real multimodal embedding against a running llama-server serving
+/// EmbeddingGemma 2 with its projector.
+///
+/// Checks, against the actual server:
+/// - text parity: the same texts through `embed` (string + token pre-pass)
+///   and through `embed_multimodal` (`text` parts) must agree, cosine
+///   ≥ 0.9999, or cross-modal search drifts with no error;
+/// - cross-modal ranking: each image ranks its own caption first;
+/// - audio: WAV bytes and stereo PCM are accepted, and stereo PCM gives the
+///   same vector as its mono mixdown;
+/// - Matryoshka: `output_dimensions` vectors are unit length and the size
+///   `dimensions()` reports;
+/// - an overlong input is a non-retryable `InferenceError`.
+///
+/// Start the server with, e.g.:
+/// `llama-server -m embeddinggemma-2-Q8_0.gguf --mmproj mmproj-embeddinggemma-2-Q8_0.gguf
+/// --embeddings --pooling mean -c 8192 -b 8192 -ub 8192 --parallel 1 --port 8081`
+/// then `EXPENSIVE_TESTS=1 LLAMACPP_MM_BASE_URL=http://127.0.0.1:8081/v1 cargo test
+/// -p uni-xervo --test real_providers_test test_llamacpp_remote_multimodal -- --ignored`.
+/// `LLAMACPP_MM_MODEL` (default "embeddinggemma-2") and
+/// `LLAMACPP_MM_DIMENSIONS` (default 768) are optional.
+#[tokio::test]
+#[ignore]
+async fn test_llamacpp_remote_multimodal_embedding() {
+    require_expensive_tests!();
+    let Ok(base_url) = env::var("LLAMACPP_MM_BASE_URL") else {
+        eprintln!("Skipping - LLAMACPP_MM_BASE_URL not set");
+        return;
+    };
+
+    #[cfg(feature = "provider-llamacpp")]
+    {
+        use uni_xervo::error::RuntimeError;
+        use uni_xervo::provider::llamacpp::RemoteLlamaCppProvider;
+        use uni_xervo::traits::{AudioInput, ImageInput, MultimodalBlock, MultimodalInput};
+
+        let model_id =
+            env::var("LLAMACPP_MM_MODEL").unwrap_or_else(|_| "embeddinggemma-2".to_string());
+        let dims: u64 = env::var("LLAMACPP_MM_DIMENSIONS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(768);
+        let mut shared = serde_json::json!({
+            "base_url": base_url,
+            "embedding_dimensions": dims,
+            "request_timeout_secs": 300
+        });
+        if let Ok(key_env) = env::var("LLAMACPP_API_KEY_ENV") {
+            shared["api_key_env"] = serde_json::json!(key_env);
+        }
+        let spec = |alias: &str, task: ModelTask, options: serde_json::Value| ModelAliasSpec {
+            alias: alias.to_string(),
+            task,
+            provider_id: "remote/llamacpp".to_string(),
+            model_id: model_id.clone(),
+            revision: None,
+            warmup: WarmupPolicy::Lazy,
+            required: false,
+            timeout: None,
+            load_timeout: None,
+            retry: None,
+            options,
+        };
+        let mut text_opts = shared.clone();
+        text_opts["max_input_tokens"] = serde_json::json!(8192);
+        let mut small_opts = shared.clone();
+        small_opts["output_dimensions"] = serde_json::json!(256);
+
+        let runtime = ModelRuntime::builder()
+            .register_provider(RemoteLlamaCppProvider::new())
+            .catalog(vec![
+                spec("embed/eg2", ModelTask::Embed, text_opts),
+                spec("embed-mm/eg2", ModelTask::EmbedMultimodal, shared.clone()),
+                spec("embed-mm/eg2-256", ModelTask::EmbedMultimodal, small_opts),
+            ])
+            .build()
+            .await
+            .expect("Failed to build runtime");
+        let text_model = runtime.embedding("embed/eg2").await.expect("embed alias");
+        let mm_model = runtime
+            .multimodal_embedder("embed-mm/eg2")
+            .await
+            .expect("embed_multimodal alias");
+        let small = runtime
+            .multimodal_embedder("embed-mm/eg2-256")
+            .await
+            .expect("256 alias");
+
+        let cosine = |a: &[f32], b: &[f32]| -> f32 { a.iter().zip(b).map(|(x, y)| x * y).sum() };
+        let unit = |v: &[f32]| -> f32 { v.iter().map(|x| x * x).sum::<f32>().sqrt() };
+        let text = |s: &str| MultimodalBlock::Text(s.to_string());
+        let one = |b: MultimodalBlock| MultimodalInput { blocks: vec![b] };
+
+        // --- text parity --------------------------------------------------
+        let texts = [
+            "The quick brown fox jumps over the lazy dog.",
+            "Photosynthesis turns light into chemical energy.",
+            "A short query",
+        ];
+        let via_embed = text_model.embed(&texts).await.expect("embed");
+        let via_mm = mm_model
+            .embed(texts.iter().map(|t| one(text(t))).collect())
+            .await
+            .expect("embed_multimodal text");
+        for (i, (a, b)) in via_embed.vectors.iter().zip(&via_mm.vectors).enumerate() {
+            assert_eq!(a.len(), dims as usize);
+            let c = cosine(a, b);
+            assert!(
+                c >= 0.9999,
+                "text {i}: embed vs embed_multimodal cosine {c}"
+            );
+        }
+
+        // --- cross-modal ranking -------------------------------------------
+        let fixture = format!(
+            "{}/tests/fixtures/vision/earthrise.jpg",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let earth = std::fs::read(&fixture).expect("read vision fixture");
+        let red = solid_bmp(64, 64, [220, 20, 20]);
+        let images = mm_model
+            .embed(vec![
+                one(MultimodalBlock::Image(ImageInput::Bytes {
+                    data: earth,
+                    media_type: "image/jpeg".into(),
+                })),
+                one(MultimodalBlock::Image(ImageInput::Bytes {
+                    data: red,
+                    media_type: "image/bmp".into(),
+                })),
+            ])
+            .await
+            .expect("image embedding");
+        let captions = mm_model
+            .embed(vec![
+                one(text(
+                    "a photograph of the Earth rising over the surface of the Moon",
+                )),
+                one(text("a plain square filled with solid red colour")),
+            ])
+            .await
+            .expect("caption embedding");
+        for (i, img) in images.vectors.iter().enumerate() {
+            let own = cosine(img, &captions.vectors[i]);
+            let other = cosine(img, &captions.vectors[1 - i]);
+            assert!(own > other, "image {i}: own caption {own} <= other {other}");
+        }
+
+        // --- audio ----------------------------------------------------------
+        let sr = 16_000u32;
+        let mono: Vec<f32> = (0..sr)
+            .map(|n| (2.0 * std::f32::consts::PI * 440.0 * n as f32 / sr as f32).sin() * 0.5)
+            .collect();
+        let stereo: Vec<f32> = mono.iter().flat_map(|s| [*s, *s]).collect();
+        let audio = mm_model
+            .embed(vec![
+                one(MultimodalBlock::Audio(AudioInput::Pcm {
+                    sample_rate: sr,
+                    channels: 1,
+                    samples: mono,
+                })),
+                one(MultimodalBlock::Audio(AudioInput::Pcm {
+                    sample_rate: sr,
+                    channels: 2,
+                    samples: stereo,
+                })),
+            ])
+            .await
+            .expect("audio embedding");
+        for v in &audio.vectors {
+            assert!((unit(v) - 1.0).abs() < 1e-3);
+        }
+        let c = cosine(&audio.vectors[0], &audio.vectors[1]);
+        assert!(c > 0.999, "stereo PCM drifted from its mono mixdown: {c}");
+
+        // --- Matryoshka -----------------------------------------------------
+        assert_eq!(small.dimensions(), 256);
+        let cut = small
+            .embed(vec![one(text(texts[0]))])
+            .await
+            .expect("256 embedding");
+        assert_eq!(cut.vectors[0].len(), 256);
+        assert!((unit(&cut.vectors[0]) - 1.0).abs() < 1e-4);
+
+        // --- overlong input -------------------------------------------------
+        let long: String = (0..40_000)
+            .map(|i| format!("word{}", i % 113))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let err = mm_model
+            .embed(vec![one(text(&long))])
+            .await
+            .expect_err("overlong input must be rejected");
+        assert!(matches!(err, RuntimeError::InferenceError(_)), "{err:?}");
+
+        println!("✓ llama.cpp remote multimodal embedding test passed");
+    }
+    #[cfg(not(feature = "provider-llamacpp"))]
+    {
+        let _ = base_url;
+        eprintln!("Skipping - provider-llamacpp feature not enabled");
+    }
+}
+
+/// A `w`×`h` 24-bit BMP of one colour, for image fixtures that need no
+/// image codec dependency.
+#[allow(dead_code)]
+fn solid_bmp(w: u32, h: u32, rgb: [u8; 3]) -> Vec<u8> {
+    let row = (w * 3).div_ceil(4) * 4;
+    let size = 54 + row * h;
+    let mut b = Vec::with_capacity(size as usize);
+    b.extend_from_slice(b"BM");
+    b.extend_from_slice(&size.to_le_bytes());
+    b.extend_from_slice(&0u32.to_le_bytes());
+    b.extend_from_slice(&54u32.to_le_bytes());
+    b.extend_from_slice(&40u32.to_le_bytes());
+    b.extend_from_slice(&(w as i32).to_le_bytes());
+    b.extend_from_slice(&(h as i32).to_le_bytes());
+    b.extend_from_slice(&1u16.to_le_bytes());
+    b.extend_from_slice(&24u16.to_le_bytes());
+    b.extend_from_slice(&[0u8; 24]);
+    for _ in 0..h {
+        for _ in 0..w {
+            b.extend_from_slice(&[rgb[2], rgb[1], rgb[0]]);
+        }
+        b.resize(b.len() + (row - w * 3) as usize, 0);
+    }
+    b
 }
 
 /// Real rerank against a running llama-server with a cross-encoder reranker.

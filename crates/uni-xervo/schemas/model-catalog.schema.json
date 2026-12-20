@@ -773,7 +773,8 @@
                 "embed",
                 "generate",
                 "rerank",
-                "document_extract"
+                "document_extract",
+                "embed_multimodal"
               ]
             }
           },
@@ -850,6 +851,25 @@
                 "properties": {
                   "options": {
                     "$ref": "./provider-options/llamacpp.schema.json#/$defs/document_extract"
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "task": {
+                    "const": "embed_multimodal"
+                  }
+                },
+                "required": [
+                  "task"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "options": {
+                    "$ref": "./provider-options/llamacpp.schema.json#/$defs/embed_multimodal"
                   }
                 }
               }
