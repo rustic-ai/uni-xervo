@@ -51,7 +51,7 @@
 //! completions. [`GenerationOptions::width`] and `height` are ignored for the
 //! same reason.
 
-use super::{LlamaCppCommon, post_json};
+use super::{LlamaCppCommon, call_through_breaker, post_json};
 use crate::error::{Result, RuntimeError};
 use crate::provider::remote_common::build_openai_chat_messages;
 use crate::traits::{
@@ -261,19 +261,10 @@ impl GeneratorModel for LlamaCppGeneratorModel {
     ) -> Result<GenerationResult> {
         let messages = messages.to_vec();
 
-        // Deterministic input-size rejections (`InferenceError`, produced only
-        // by `map_llamacpp_status`) are a configuration problem rather than a
-        // server outage, so they are returned as `Ok(Err(..))` — the breaker
-        // sees a success and stays closed — and flattened here. Same contract
-        // as `embed`.
-        self.cb
-            .call(move || async move {
-                match self.chat.complete(&messages, &options).await {
-                    Err(e @ RuntimeError::InferenceError(_)) => Ok(Err(e)),
-                    other => other.map(Ok),
-                }
-            })
-            .await?
+        // The shared breaker rule (`call_through_breaker`): deterministic
+        // rejections, such as a context overflow or an image sent to a
+        // server without `--mmproj`, leave the breaker closed.
+        call_through_breaker(&self.cb, || self.chat.complete(&messages, &options)).await
     }
 }
 

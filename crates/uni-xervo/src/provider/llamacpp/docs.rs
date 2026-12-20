@@ -42,7 +42,7 @@
 //! otherwise.
 
 use super::chat::LlamaCppChatClient;
-use super::{LlamaCppCommon, PROVIDER_ID};
+use super::{LlamaCppCommon, PROVIDER_ID, call_through_breaker};
 use crate::doc_parse::{DocStyle, style_from_str};
 use crate::error::{Result, RuntimeError};
 use crate::traits::{
@@ -188,19 +188,10 @@ impl DocumentExtractionModel for LlamaCppDocumentExtractor {
         // a half-open probe should be a document, not a page, and a document
         // that fails midway has already failed.
         //
-        // Deterministic rejections (`InferenceError`, produced only by
-        // `map_llamacpp_status`) are a configuration problem rather than a
-        // server outage, so they are returned as `Ok(Err(..))` — the breaker
-        // sees a success and stays closed — and flattened here. Same contract
-        // as `embed` and `chat`.
-        self.cb
-            .call(move || async move {
-                match self.extract_pipeline(pages).await {
-                    Err(e @ RuntimeError::InferenceError(_)) => Ok(Err(e)),
-                    other => other.map(Ok),
-                }
-            })
-            .await?
+        // The shared breaker rule (`call_through_breaker`): deterministic
+        // rejections, such as a page image sent to a server without
+        // `--mmproj`, leave the breaker closed.
+        call_through_breaker(&self.cb, || self.extract_pipeline(pages)).await
     }
 }
 

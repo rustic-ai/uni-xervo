@@ -38,7 +38,7 @@
 //! [`parse_rerank_response`] accepts both, since a gateway in front of the
 //! server may normalise one into the other.
 
-use super::{LlamaCppCommon, post_json};
+use super::{LlamaCppCommon, call_through_breaker, post_json};
 use crate::error::{Result, RuntimeError};
 use crate::traits::{RerankerModel, ScoredDoc};
 use async_trait::async_trait;
@@ -237,20 +237,10 @@ impl RerankerModel for LlamaCppRerankerModel {
         let query = query.to_string();
         let docs: Vec<String> = docs.iter().map(|s| s.to_string()).collect();
 
-        // Deterministic rejections (`InferenceError`, produced only by
-        // `map_llamacpp_status`) are a configuration problem rather than a
-        // server outage — a reranker server started without `--reranking`
-        // answers every request with 501 — so they are returned as
-        // `Ok(Err(..))`, leaving the breaker closed, and flattened here. Same
-        // contract as `embed` and `chat`.
-        self.cb
-            .call(move || async move {
-                match self.rerank_pipeline(&query, &docs).await {
-                    Err(e @ RuntimeError::InferenceError(_)) => Ok(Err(e)),
-                    other => other.map(Ok),
-                }
-            })
-            .await?
+        // The shared breaker rule (`call_through_breaker`): deterministic
+        // rejections — a reranker server started without `--reranking`
+        // answers every request with 501 — leave the breaker closed.
+        call_through_breaker(&self.cb, || self.rerank_pipeline(&query, &docs)).await
     }
 }
 
