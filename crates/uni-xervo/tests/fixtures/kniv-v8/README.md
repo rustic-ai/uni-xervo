@@ -33,10 +33,12 @@ Each golden directory holds:
 
 The test loads the same release through this crate, on one intra-op thread
 as the goldens were made, and compares decisions: entity mentions by type,
-span and window; facts by head, relation, tail, polarity and modality, with
-margins within 0.05. Up to 3% of decisions may differ, for platforms whose
-kernels move a score across a threshold. On darwin-arm64, with the bundled
-ONNX Runtime, both sets match exactly (0 of 247 and 0 of 251 differ).
+span and window; facts, counted as a multiset, by head, relation, tail,
+polarity and modality, with margins within 0.05. On darwin-arm64, with the
+bundled ONNX Runtime 1.31, where the goldens were recorded, every decision
+must match (both sets do). Elsewhere 0.5% of decisions, at least one, may
+differ, for kernels that move a score across a threshold. Missing goldens for
+the default release fail the test.
 
 ## Regenerating
 

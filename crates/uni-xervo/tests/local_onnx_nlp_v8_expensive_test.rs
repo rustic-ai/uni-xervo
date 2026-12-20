@@ -27,12 +27,21 @@
 //! conformance corpus and the `Output` the upstream `kniv` CLI produced for
 //! each at the vendored commit (see that directory's README). The golden
 //! test loads the same release through this crate and compares decisions:
-//! entities by type and span, facts by head, relation, tail, polarity and
-//! modality. Margins are compared within [`MARGIN_EPS`], with a small budget
-//! for decisions that flip near a threshold, since the ONNX Runtime build
-//! and the CPU's kernels move scores.
+//! entities by type and span, facts (as a multiset) by head, relation, tail,
+//! polarity and modality. Margins are compared within [`MARGIN_EPS`]. On the
+//! platform the goldens were recorded on every decision must match; elsewhere
+//! [`mismatch_budget`] allows a decision or so to flip near a threshold,
+//! since the CPU's kernels move scores. The default release must have
+//! goldens: the test fails without them, and skips only for a release named
+//! by `KNIV_V8_MODEL` or `KNIV_V8_REVISION` that has none.
+//!
+//! # Offline
+//!
+//! `a_cached_release_loads_offline` loads the release once online (which
+//! records it in the cache), then again in a child process with
+//! `HF_HUB_OFFLINE=1` and `HF_ENDPOINT` pointing at a closed port.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -50,8 +59,33 @@ const DEFAULT_MODEL: &str = "dragonscale-ai/kniv-v8-tiny-en";
 const DEFAULT_REVISION: &str = "v8.1.1";
 /// Margin difference allowed between this crate and the upstream CLI.
 const MARGIN_EPS: f64 = 0.05;
-/// Share of compared decisions allowed to differ.
-const MISMATCH_BUDGET: f64 = 0.03;
+
+/// Whether this is the platform and runtime the goldens were recorded on:
+/// darwin-arm64 (`provenance.json`) with the bundled ONNX Runtime 1.31
+/// (`ort` 2.0.0-rc.15). A dynamically loaded runtime may be another version.
+const RECORDING_PLATFORM: bool = cfg!(all(
+    target_os = "macos",
+    target_arch = "aarch64",
+    not(feature = "provider-onnx-dynamic")
+));
+
+/// Decisions allowed to differ out of `compared`.
+///
+/// On the recording platform none: both golden sets match exactly there
+/// (0 of 249 at `q8e`, 0 of 253 at `fp32`, facts counted as a multiset), and the runtime is kniv's own,
+/// so any difference is a bug in this crate's wrapper. Elsewhere, another
+/// CPU's kernels can move a score near a threshold and flip one decision,
+/// which also moves the facts that depend on it, so allow 0.5% of the
+/// decisions, at least one: one decision for these sets. That is still
+/// far below what a real defect changes (a wrong window, offset or override
+/// moves tens of decisions).
+fn mismatch_budget(compared: usize) -> usize {
+    if RECORDING_PLATFORM {
+        0
+    } else {
+        (compared / 200).max(1)
+    }
+}
 
 fn should_run() -> bool {
     env::var("EXPENSIVE_TESTS").is_ok()
@@ -82,6 +116,10 @@ fn variant() -> String {
 }
 
 async fn load(options: Value) -> Arc<dyn NlpModel> {
+    try_load(options).await.expect("v8 loads")
+}
+
+async fn try_load(options: Value) -> uni_xervo::error::Result<Arc<dyn NlpModel>> {
     let mut opts = serde_json::json!({ "generation": "v8", "variant": variant() });
     if let (Some(o), Value::Object(extra)) = (opts.as_object_mut(), options) {
         o.extend(extra);
@@ -105,7 +143,7 @@ async fn load(options: Value) -> Arc<dyn NlpModel> {
         .build()
         .await
         .expect("runtime builds");
-    runtime.nlp_model("nlp/kniv-v8").await.expect("v8 loads")
+    runtime.nlp_model("nlp/kniv-v8").await
 }
 
 const PROSE: &str = "Marie Curie was born in Warsaw in 1867. She moved to Paris, where she \
@@ -131,6 +169,17 @@ async fn prose_projects_onto_every_layer() {
     require_expensive!();
     let model = load(serde_json::json!({})).await;
     assert_eq!(model.active_execution_providers(), ["cpu"]);
+    assert_eq!(model.precision().as_deref(), Some(variant().as_str()));
+    match revision() {
+        Some(_) => {
+            let commit = model.revision().expect("a repo's commit");
+            assert!(
+                commit.len() == 40 && commit.bytes().all(|b| b.is_ascii_hexdigit()),
+                "{commit}"
+            );
+        }
+        None => assert_eq!(model.revision(), None, "a local directory"),
+    }
     let schema = schema();
     let r = model
         .analyze(vec![
@@ -250,6 +299,129 @@ async fn bad_requests_fail_before_any_work() {
         .await
         .expect_err("empty input");
     assert!(err.to_string().contains("no text"), "{err}");
+    // checked even when the document, which reads it, is not asked for
+    let err = model
+        .analyze(vec![
+            NlpRequest::new(PROSE, NlpTasks::ALL).with_reference_date("20 December 2026"),
+        ])
+        .await
+        .expect_err("a bad reference date");
+    assert!(err.to_string().contains("reference_date"), "{err}");
+}
+
+/// The v7 loader refuses a v8 release rather than load its v7-shaped
+/// metadata.
+#[tokio::test]
+async fn a_v8_release_pinned_to_v7_is_refused() {
+    require_expensive!();
+    let err = match try_load(serde_json::json!({ "generation": "v7" })).await {
+        Ok(_) => panic!("a v8 release loaded as v7"),
+        Err(e) => e.to_string(),
+    };
+    assert!(err.contains("kniv v8 release"), "{err}");
+}
+
+/// Relations are sent only when facts are read and entity types only when
+/// entities are; what a request reads is the same as when both are sent.
+#[tokio::test]
+async fn skipping_unread_schema_parts_keeps_requested_output() {
+    require_expensive!();
+    let model = load(serde_json::json!({})).await;
+    let mut schema = schema();
+    schema.entity_types = Some(vec![
+        LabelSpec::described("person", "a human being"),
+        LabelSpec::described("city", "a town or city"),
+        LabelSpec::described("organisation", "a company, university or other body"),
+    ]);
+    let run = |tasks: NlpTasks| {
+        let model = Arc::clone(&model);
+        let schema = schema.clone();
+        async move {
+            model
+                .analyze(vec![NlpRequest::new(PROSE, tasks).with_schema(&schema)])
+                .await
+                .expect("analyze")
+                .remove(0)
+        }
+    };
+
+    // entities: relations dropped, then sent
+    let alone = run(NlpTasks::ENTITIES).await;
+    let with_facts = run(NlpTasks::ENTITIES | NlpTasks::FACTS).await;
+    assert!(alone.windows.iter().any(|w| !w.entities.is_empty()));
+    assert!(with_facts.windows.iter().any(|w| !w.facts.is_empty()));
+    assert_eq!(alone.windows.len(), with_facts.windows.len());
+    for (a, b) in alone.windows.iter().zip(&with_facts.windows) {
+        assert_eq!(format!("{:?}", a.entities), format!("{:?}", b.entities));
+    }
+
+    // linguistic layers: relations and entity types dropped, then sent
+    let layers = NlpTasks::POS
+        | NlpTasks::DEP
+        | NlpTasks::NER
+        | NlpTasks::SRL
+        | NlpTasks::LEMMA
+        | NlpTasks::MORPH;
+    let alone = run(layers).await;
+    let with_facts = run(layers | NlpTasks::FACTS).await;
+    assert!(alone.tokens.iter().all(|t| t.pos.is_some()));
+    assert_eq!(
+        format!("{:?}", alone.tokens),
+        format!("{:?}", with_facts.tokens)
+    );
+    assert_eq!(
+        format!("{:?}", alone.frames),
+        format!("{:?}", with_facts.frames)
+    );
+}
+
+/// Loaded once online (which records the release in the cache), the release
+/// loads again with no Hub: with `HF_HUB_OFFLINE=1`, and with the Hub
+/// merely unreachable. Each offline load runs in a child process, since the
+/// environment is process-wide.
+#[tokio::test]
+async fn a_cached_release_loads_offline() {
+    require_expensive!();
+    const CHILD: &str = "KNIV_V8_OFFLINE_CHILD";
+    if env::var_os(CHILD).is_some() {
+        let model = load(serde_json::json!({})).await;
+        let r = model
+            .analyze(vec![NlpRequest::new(
+                "Ada Lovelace was born in London.",
+                NlpTasks::ALL,
+            )])
+            .await
+            .expect("analyze offline")
+            .remove(0);
+        assert!(!r.tokens.is_empty());
+        assert!(model.revision().is_some());
+        return;
+    }
+    if revision().is_none() {
+        eprintln!("A local release directory needs no Hub; skipping");
+        return;
+    }
+    let _ = load(serde_json::json!({})).await;
+    let exe = env::current_exe().expect("test binary");
+    for offline in [true, false] {
+        let mut child = std::process::Command::new(&exe);
+        child
+            .args(["--exact", "a_cached_release_loads_offline", "--nocapture"])
+            .env(CHILD, "1")
+            .env("HF_ENDPOINT", "http://127.0.0.1:9");
+        if offline {
+            child.env("HF_HUB_OFFLINE", "1");
+        } else {
+            child.env_remove("HF_HUB_OFFLINE");
+        }
+        let started = std::time::Instant::now();
+        let status = child.status().expect("child runs");
+        eprintln!(
+            "offline load (HF_HUB_OFFLINE={offline}) took {:?}",
+            started.elapsed()
+        );
+        assert!(status.success(), "HF_HUB_OFFLINE={offline}: {status}");
+    }
 }
 
 /// Requests run at once give what they give one at a time (§10).
@@ -358,12 +530,31 @@ fn entity_keys(doc: &Value) -> BTreeSet<String> {
         .collect()
 }
 
+/// Facts as a multiset: how many times each decision key occurs.
+fn fact_counts(facts: &[(String, f64)]) -> BTreeMap<&str, usize> {
+    let mut counts = BTreeMap::new();
+    for (k, _) in facts {
+        *counts.entry(k.as_str()).or_insert(0) += 1;
+    }
+    counts
+}
+
 #[tokio::test]
 async fn decisions_match_the_upstream_cli() {
     require_expensive!();
     let dir = golden_dir();
     let cases = dir.join("cases.jsonl");
     if !cases.is_file() {
+        // The default release ships goldens: missing ones are a broken
+        // checkout, not a reason to pass. Only a release picked by the
+        // environment may have none.
+        let other_release =
+            env::var_os("KNIV_V8_MODEL").is_some() || env::var_os("KNIV_V8_REVISION").is_some();
+        assert!(
+            other_release,
+            "no goldens at {} for the default release",
+            dir.display()
+        );
         eprintln!("No goldens at {}; skipping", dir.display());
         return;
     }
@@ -438,22 +629,28 @@ async fn decisions_match_the_upstream_cli() {
             );
         }
 
+        // A long document can state the same fact more than once (equal
+        // entity texts, different entities), so facts are counted, not just
+        // collected: one copy too few or too many is a difference.
         let wf = fact_keys(&want);
         let gf = fact_keys(&got);
-        let wk: BTreeSet<&String> = wf.iter().map(|(k, _)| k).collect();
-        let gk: BTreeSet<&String> = gf.iter().map(|(k, _)| k).collect();
-        let fdiff = wk.symmetric_difference(&gk).count();
-        compared += wk.union(&gk).count();
-        differ += fdiff;
-        if fdiff > 0 {
-            eprintln!(
-                "{id}: facts differ: {:?}",
-                wk.symmetric_difference(&gk).collect::<Vec<_>>()
+        let (wc, gc) = (fact_counts(&wf), fact_counts(&gf));
+        let keys: BTreeSet<&str> = wc.keys().chain(gc.keys()).copied().collect();
+        let mut fdiff = 0usize;
+        for k in &keys {
+            let (w, g) = (
+                wc.get(k).copied().unwrap_or(0),
+                gc.get(k).copied().unwrap_or(0),
             );
+            compared += w.max(g);
+            fdiff += w.abs_diff(g);
+            if w != g {
+                eprintln!("{id}: fact {k}: {w} in the golden, {g} here");
+            }
         }
-        // A long document can state the same fact more than once (equal
-        // entity texts, different entities): pair margins in sorted order.
-        let margins = |facts: &[(String, f64)], key: &String| {
+        differ += fdiff;
+        // Pair the margins of repeated facts in sorted order.
+        let margins = |facts: &[(String, f64)], key: &str| {
             let mut m: Vec<f64> = facts
                 .iter()
                 .filter(|(k, _)| k == key)
@@ -462,7 +659,10 @@ async fn decisions_match_the_upstream_cli() {
             m.sort_by(f64::total_cmp);
             m
         };
-        for k in wk.intersection(&gk) {
+        for k in keys
+            .iter()
+            .filter(|k| wc.contains_key(*k) && gc.contains_key(*k))
+        {
             for (w, g) in margins(&wf, k).iter().zip(margins(&gf, k)) {
                 if (w - g).abs() > MARGIN_EPS {
                     eprintln!("{id}: margin of {k}: {w} vs {g}");
@@ -471,11 +671,12 @@ async fn decisions_match_the_upstream_cli() {
             }
         }
     }
-    let share = differ as f64 / compared.max(1) as f64;
-    eprintln!("compared {compared} decisions, {differ} differ ({share:.4})");
+    let budget = mismatch_budget(compared);
+    eprintln!("compared {compared} decisions, {differ} differ (budget {budget})");
     assert!(compared > 0, "no decisions compared");
     assert!(
-        share <= MISMATCH_BUDGET,
-        "{differ} of {compared} decisions differ ({share:.4} > {MISMATCH_BUDGET})"
+        differ <= budget,
+        "{differ} of {compared} decisions differ (budget {budget}, recording platform: \
+         {RECORDING_PLATFORM})"
     );
 }
