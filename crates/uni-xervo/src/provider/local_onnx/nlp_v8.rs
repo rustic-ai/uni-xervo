@@ -223,6 +223,14 @@ impl V8Options {
                 )));
             }
         };
+        if let Some(n) = session.inter_threads {
+            warn!(
+                alias = %spec.alias,
+                inter_op_num_threads = n,
+                "Option 'inter_op_num_threads' is ignored for kniv v8: its graphs run with one \
+                 inter-op thread, as its goldens were recorded"
+            );
+        }
         let cpus = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
         Ok(Self {
             variant,
@@ -279,10 +287,22 @@ impl KnivV8Model {
             }
         };
 
+        // A v8.0 release has no kniv.json: its manifest is synthesised and
+        // names no hashes, so there is nothing to verify.
+        let nothing_to_verify = options.verify && !dir.join(fetch::MANIFEST).is_file();
+        if nothing_to_verify {
+            warn!(
+                alias = %spec.alias,
+                model_id = %spec.model_id,
+                "Option 'verify_files' checks nothing on this kniv v8 release: it has no \
+                 kniv.json (v8.0) to hold file hashes; v8.1 and later releases are verified"
+            );
+        }
+        let verify = options.verify && !nothing_to_verify;
         let kniv_options = Options {
             variant: options.variant.clone(),
             threads: options.threads,
-            verify: options.verify,
+            verify,
             name,
             batch: options.batch,
             host: Host {
@@ -339,6 +359,7 @@ impl KnivV8Model {
     }
 
     fn job(&self, request: &NlpRequest<'_>) -> Result<Job> {
+        check_reference_date(request.reference_date)?;
         Ok(Job {
             request: request::build(request, &self.inner.kniv.manifest().limits)?,
             overrides: request::overrides(request.calibration, &self.inner.alias)?,
@@ -439,6 +460,20 @@ impl Inner {
             }
             shared.matrices.insert(texts.clone(), Arc::clone(matrix));
         }
+    }
+}
+
+/// A request's `reference_date` must be an ISO date (`2026-12-20`), as
+/// kniv's typed values read it. Checked whether or not the document is
+/// asked for, so a bad date fails before any inference.
+fn check_reference_date(date: Option<&str>) -> Result<()> {
+    match date {
+        Some(d) if vendor::core::values::parse_iso(d).is_none() => {
+            Err(RuntimeError::InferenceError(format!(
+                "invalid input: reference_date '{d}' is not an ISO date (YYYY-MM-DD)"
+            )))
+        }
+        _ => Ok(()),
     }
 }
 
@@ -801,6 +836,26 @@ mod tests {
             matches!(err, RuntimeError::Config(ref s) if s.contains("nlp/v8")),
             "{err}"
         );
+    }
+
+    #[test]
+    fn reference_dates_are_iso_dates() {
+        assert!(check_reference_date(None).is_ok());
+        assert!(check_reference_date(Some("2026-12-20")).is_ok());
+        assert!(check_reference_date(Some("2024-02-29")).is_ok());
+        for bad in [
+            "2026-13-01",
+            "2025-02-29",
+            "20 Dec 2026",
+            "",
+            "2026-12-20T00:00",
+        ] {
+            let err = check_reference_date(Some(bad)).unwrap_err();
+            assert!(
+                matches!(err, RuntimeError::InferenceError(ref m) if m.contains("reference_date")),
+                "{bad}: {err}"
+            );
+        }
     }
 
     #[test]

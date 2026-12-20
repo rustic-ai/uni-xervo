@@ -6,8 +6,16 @@
 //! kniv returns every linguistic layer from one graph call, so the task
 //! flags decide only whether the layers are decoded at all
 //! (`Request::linguistic`); which of them reach [`NlpResult`] is filtered in
-//! the projection. Entities and facts are always computed; facts need
-//! relations in the schema.
+//! the projection. Entities are always computed. Work nothing requested
+//! reads is skipped (the flags are read [`expanded`](NlpTasks::expanded), as
+//! the projection reads them):
+//!
+//! - the schema's relations are kept only when facts are asked for: the
+//!   `FACTS` flag, the document (its `facts`), or open facts (which start
+//!   from them). Without them no relation graph runs;
+//! - its entity types are kept only when entities are asked for (`ENTITIES`,
+//!   which `FACTS` implies), the document, or open facts. They change the
+//!   entities themselves, so they stay whenever entities are read.
 //!
 //! [`NlpResult`]: crate::traits::NlpResult
 
@@ -40,10 +48,12 @@ fn label(spec: &LabelSpec) -> Label {
 
 /// The kniv request for `request`, checked against the release's limits.
 ///
-/// Refusals are [`RuntimeError::InferenceError`]s with kniv's wording, as
-/// the runtime would have refused the input itself: empty input, a label
-/// name repeated with a different description, more input bytes or more
-/// relations than the release allows.
+/// Refusals are [`RuntimeError::InferenceError`]s. A label name repeated
+/// with a different description is kniv's own check, in its wording. The
+/// rest are this wrapper's checks, which kniv-core does not make: empty
+/// input, and more input bytes or more relations than the release's
+/// `limits` allow. Upstream kniv returns an empty output for empty input;
+/// this wrapper refuses it.
 pub(super) fn build(request: &NlpRequest<'_>, limits: &Limits) -> Result<Request> {
     let input_err = |message: String| RuntimeError::InferenceError(message);
     let turns: Option<Vec<(String, String)>> = request.turns.map(|turns| {
@@ -71,6 +81,14 @@ pub(super) fn build(request: &NlpRequest<'_>, limits: &Limits) -> Result<Request
         )));
     }
 
+    let tasks = request.tasks.expanded();
+    let open_facts = request
+        .calibration
+        .and_then(|c| c.open_facts)
+        .unwrap_or(false);
+    let wants_facts = tasks.contains(NlpTasks::FACTS) || request.document || open_facts;
+    let wants_entities = tasks.contains(NlpTasks::ENTITIES) || request.document || open_facts;
+
     let (relations, entity_types, top) = match request.schema {
         Some(schema) => (
             schema.relations.iter().map(label).collect::<Vec<_>>(),
@@ -93,6 +111,13 @@ pub(super) fn build(request: &NlpRequest<'_>, limits: &Limits) -> Result<Request
             limits.max_relations
         )));
     }
+    // Checked as given, then dropped where nothing reads them.
+    let relations = if wants_facts { relations } else { Vec::new() };
+    let entity_types = if wants_entities {
+        entity_types
+    } else {
+        Vec::new()
+    };
 
     Ok(Request {
         text: if turns.is_some() {
@@ -103,11 +128,8 @@ pub(super) fn build(request: &NlpRequest<'_>, limits: &Limits) -> Result<Request
         turns,
         relations,
         entity_types,
-        linguistic: request.tasks.intersects(LINGUISTIC_TASKS),
-        open_facts: request
-            .calibration
-            .and_then(|c| c.open_facts)
-            .unwrap_or(false),
+        linguistic: tasks.intersects(LINGUISTIC_TASKS),
+        open_facts,
         top,
     })
 }
@@ -256,6 +278,68 @@ mod tests {
         .unwrap();
         assert!(r.entity_types.is_empty());
         assert_eq!(r.top, 0);
+    }
+
+    /// Relations reach kniv only when facts are read, entity types only
+    /// when entities are.
+    #[test]
+    fn unrequested_schema_parts_are_dropped() {
+        let schema = ExtractionSchema {
+            relations: vec![LabelSpec::name("employer")],
+            entity_types: Some(vec![LabelSpec::name("person")]),
+            top_per_pair: None,
+        };
+        let open = NlpCalibrationOverrides {
+            open_facts: Some(true),
+            ..Default::default()
+        };
+        let kept = |req: NlpRequest<'_>| {
+            let r = build(&req.with_schema(&schema), &limits()).unwrap();
+            (!r.relations.is_empty(), !r.entity_types.is_empty())
+        };
+        let text = "Ada sat.";
+        // (relations, entity types)
+        assert_eq!(kept(NlpRequest::new(text, NlpTasks::FACTS)), (true, true));
+        assert_eq!(kept(NlpRequest::new(text, NlpTasks::ALL)), (true, true));
+        assert_eq!(
+            kept(NlpRequest::new(text, NlpTasks::ENTITIES)),
+            (false, true)
+        );
+        assert_eq!(
+            kept(NlpRequest::new(text, NlpTasks::POS | NlpTasks::NER)),
+            (false, false)
+        );
+        assert_eq!(
+            kept(NlpRequest::new(text, NlpTasks::empty())),
+            (false, false)
+        );
+        assert_eq!(
+            kept(NlpRequest::new(text, NlpTasks::POS).with_document(true)),
+            (true, true)
+        );
+        assert_eq!(
+            kept(NlpRequest::new(text, NlpTasks::POS).with_calibration(&open)),
+            (true, true)
+        );
+    }
+
+    /// A dropped part is still checked: a bad schema fails whatever the
+    /// tasks.
+    #[test]
+    fn dropped_schema_parts_are_still_checked() {
+        let schema = ExtractionSchema {
+            relations: vec![
+                LabelSpec::described("employer", "a"),
+                LabelSpec::described("employer", "b"),
+            ],
+            ..Default::default()
+        };
+        let err = build(
+            &NlpRequest::new("Ada sat.", NlpTasks::POS).with_schema(&schema),
+            &limits(),
+        )
+        .unwrap_err();
+        assert!(matches!(err, RuntimeError::InferenceError(_)), "{err}");
     }
 
     #[test]
