@@ -264,6 +264,141 @@ async fn request_body_carries_model_id() {
 }
 
 // ---------------------------------------------------------------------------
+// Batching and Matryoshka sizes
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn large_batches_are_split_into_ordered_sequential_chunks() {
+    let server = MockLlamaServer::start().await;
+    let mut options = base_options(&server);
+    options["max_batch_inputs"] = json!(2);
+    let model = embedder_with(options).await;
+    let long = "x".repeat(40);
+
+    let texts = ["a", "b", long.as_str(), "d", "e"];
+    let r = ok(model.embed(&texts).await);
+
+    // 5 inputs at 2 per request: chunks of 2, 2 and 1, in order.
+    let reqs = server.requests_to("/v1/embeddings");
+    let sizes: Vec<usize> = reqs
+        .iter()
+        .map(|r| r.body["input"].as_array().unwrap().len())
+        .collect();
+    assert_eq!(sizes, vec![2, 2, 1]);
+    assert_eq!(reqs[0].body["input"], json!(["a", "b"]));
+    assert!(reqs[1].body["input"][0].is_array(), "long text truncated");
+    assert_eq!(reqs[1].body["input"][1], json!("d"));
+    assert_eq!(reqs[2].body["input"], json!(["e"]));
+    // Each chunk's tokenize happens before its own embeddings call.
+    let paths: Vec<String> = server.requests().into_iter().map(|r| r.path).collect();
+    assert_eq!(
+        paths,
+        vec![
+            "/v1/embeddings",
+            "/tokenize",
+            "/v1/embeddings",
+            "/v1/embeddings"
+        ]
+    );
+
+    // One vector per input; the echo handler numbers vectors per request.
+    assert_eq!(r.vectors.len(), 5);
+    let firsts: Vec<f32> = r.vectors.iter().map(|v| v[0]).collect();
+    assert_eq!(firsts, vec![0.0, 1.0, 0.0, 1.0, 0.0]);
+    // Usage is summed over the three requests (3 tokens per input).
+    let usage = r.usage.expect("usage");
+    assert_eq!(usage.prompt_tokens, 15);
+    assert_eq!(usage.total_tokens, 15);
+}
+
+#[tokio::test]
+async fn the_default_batch_is_eight_inputs() {
+    let server = MockLlamaServer::start().await;
+    let model = embedder(&server).await;
+    let texts: Vec<String> = (0..9).map(|i| format!("t{i}")).collect();
+    let refs: Vec<&str> = texts.iter().map(String::as_str).collect();
+    let r = ok(model.embed(&refs).await);
+    assert_eq!(r.vectors.len(), 9);
+    let sizes: Vec<usize> = server
+        .requests_to("/v1/embeddings")
+        .iter()
+        .map(|r| r.body["input"].as_array().unwrap().len())
+        .collect();
+    assert_eq!(sizes, vec![8, 1]);
+}
+
+#[tokio::test]
+async fn a_failing_chunk_stops_the_batch() {
+    let server = MockLlamaServer::start().await;
+    let mut calls = 0;
+    server.on_embeddings(move |req| {
+        calls += 1;
+        if calls == 2 {
+            RouteResponse::Json {
+                status: 500,
+                body: llama_error(500, TOO_LARGE_MESSAGE, "server_error"),
+            }
+        } else {
+            (embeddings_echo(DIMS as usize))(req)
+        }
+    });
+    let mut options = base_options(&server);
+    options["max_batch_inputs"] = json!(1);
+    let model = embedder_with(options).await;
+
+    let err = model.embed(&["a", "b", "c"]).await.expect_err("must fail");
+    assert!(matches!(err, RuntimeError::InferenceError(_)), "{err:?}");
+    assert_eq!(server.requests_to("/v1/embeddings").len(), 2);
+}
+
+/// Matryoshka: vectors are cut to `output_dimensions`, renormalized, and
+/// `dimensions()` reports the cut width.
+#[tokio::test]
+async fn output_dimensions_cuts_and_renormalizes() {
+    let server = MockLlamaServer::start().await;
+    server.on_embeddings(|_| RouteResponse::Json {
+        status: 200,
+        body: json!({
+            "data": [{ "index": 0, "embedding": [3.0, 4.0, 100.0, 100.0] }],
+        }),
+    });
+    let mut options = base_options(&server);
+    options["output_dimensions"] = json!(2);
+    let model = embedder_with(options).await;
+    assert_eq!(model.dimensions(), 2);
+
+    let r = ok(model.embed(&["x"]).await);
+    assert_eq!(r.vectors.len(), 1);
+    let v = &r.vectors[0];
+    assert_eq!(v.len(), 2);
+    assert!(
+        (v[0] - 0.6).abs() < 1e-6 && (v[1] - 0.8).abs() < 1e-6,
+        "{v:?}"
+    );
+}
+
+#[tokio::test]
+async fn output_dimensions_still_checks_the_server_width() {
+    let server = MockLlamaServer::start().await;
+    server.on_embeddings(embeddings_echo(3)); // server says 3, alias says 4
+    let mut options = base_options(&server);
+    options["output_dimensions"] = json!(2);
+    let model = embedder_with(options).await;
+    let err = model.embed(&["x"]).await.expect_err("must fail");
+    assert!(matches!(err, RuntimeError::ApiError(_)), "{err:?}");
+    assert!(err.to_string().contains("embedding_dimensions"), "{err}");
+}
+
+#[tokio::test]
+async fn without_output_dimensions_vectors_are_returned_unchanged() {
+    let server = MockLlamaServer::start().await;
+    let model = embedder(&server).await;
+    assert_eq!(model.dimensions(), DIMS as u32);
+    let r = ok(model.embed(&["a", "b"]).await);
+    assert_eq!(r.vectors[1], vec![1.0; DIMS as usize]);
+}
+
+// ---------------------------------------------------------------------------
 // Response decoding
 // ---------------------------------------------------------------------------
 

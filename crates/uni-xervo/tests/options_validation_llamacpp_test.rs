@@ -155,6 +155,44 @@ async fn rejects_bad_embedding_dimensions() {
 }
 
 #[tokio::test]
+async fn embed_accepts_output_dimensions_and_max_batch_inputs() {
+    let mut o = valid();
+    o["output_dimensions"] = json!(128);
+    o["max_batch_inputs"] = json!(16);
+    assert!(build(ModelTask::Embed, o.clone()).await.is_ok());
+    // Equal to the server width is allowed.
+    o["output_dimensions"] = json!(384);
+    assert!(build(ModelTask::Embed, o).await.is_ok());
+}
+
+#[tokio::test]
+async fn rejects_bad_output_dimensions() {
+    for (value, needle) in [
+        (json!(0), "greater than 0"),
+        (json!("128"), "positive integer"),
+        (json!(1.5), "positive integer"),
+        (json!(385), "must not exceed embedding_dimensions (384)"),
+    ] {
+        let mut o = valid();
+        o["output_dimensions"] = value;
+        assert_rejects(build(ModelTask::Embed, o).await, needle);
+    }
+}
+
+#[tokio::test]
+async fn rejects_bad_max_batch_inputs() {
+    for (value, needle) in [
+        (json!(0), "greater than 0"),
+        (json!("8"), "positive integer"),
+        (json!(-2), "positive integer"),
+    ] {
+        let mut o = valid();
+        o["max_batch_inputs"] = value;
+        assert_rejects(build(ModelTask::Embed, o).await, needle);
+    }
+}
+
+#[tokio::test]
 async fn rejects_zero_request_timeout() {
     let mut o = valid();
     o["request_timeout_secs"] = json!(0);

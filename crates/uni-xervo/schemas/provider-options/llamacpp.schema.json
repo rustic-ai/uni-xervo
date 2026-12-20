@@ -27,7 +27,18 @@
     "embedding_dimensions": {
       "type": "integer",
       "minimum": 1,
-      "description": "Embed task only. Expected embedding vector width (384 for bge-small-en-v1.5). Responses with a different width are rejected."
+      "description": "Embed task only. Vector width the server returns (384 for bge-small-en-v1.5, 768 for EmbeddingGemma 2). Responses with a different width are rejected."
+    },
+    "output_dimensions": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Embed task only. Matryoshka size: every vector is cut to its first output_dimensions values and L2-normalized again, and the model reports this width. Must not exceed embedding_dimensions. Use it only with a model trained for it, such as EmbeddingGemma 2 (512, 256 or 128)."
+    },
+    "max_batch_inputs": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 8,
+      "description": "Embed task only. Most inputs sent in one HTTP request. Larger batches are split and the chunks sent one at a time, in order, because the server's context is shared by every input in a request."
     },
     "style": {
       "type": "string",
@@ -72,6 +83,12 @@
         },
         "embedding_dimensions": {
           "$ref": "#/properties/embedding_dimensions"
+        },
+        "output_dimensions": {
+          "$ref": "#/properties/output_dimensions"
+        },
+        "max_batch_inputs": {
+          "$ref": "#/properties/max_batch_inputs"
         }
       },
       "required": [
