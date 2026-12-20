@@ -23,11 +23,14 @@
 //! # Execution
 //!
 //! Requests run on the blocking pool, at most `max_concurrent` at a time per
-//! loaded model. Each takes a copy of the model's label-embedding cache (the
+//! loaded model. A request whose caller goes away (a timeout, a failed
+//! sibling) stops at its next graph call, and its slot is free only once it
+//! has stopped ([`cancel`]). Each takes a copy of the model's label-embedding cache (the
 //! tensors are shared, not copied), runs without any model-wide lock, and
 //! merges what it added back. Graph sessions are per graph behind their own
 //! lock, so two requests overlap on different graphs but not on one.
 
+mod cancel;
 mod fetch;
 mod project;
 mod request;
@@ -36,6 +39,7 @@ pub(super) mod vendor;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -317,28 +321,29 @@ impl KnivV8Model {
     }
 
     async fn run(&self, job: Job) -> Result<NlpResult> {
-        let _permit = Arc::clone(&self.permits)
-            .acquire_owned()
-            .await
-            .map_err(|e| RuntimeError::InferenceError(format!("kniv request failed: {e}")))?;
         let inner = Arc::clone(&self.inner);
-        tokio::task::spawn_blocking(move || inner.run(job))
-            .await
-            .map_err(|e| RuntimeError::InferenceError(format!("kniv request failed: {e}")))?
+        cancel::run_blocking(&self.permits, move |cancelled| inner.run(job, cancelled)).await
     }
 }
 
 impl Inner {
     /// Run one request to its projected result.
-    fn run(&self, job: Job) -> Result<NlpResult> {
+    ///
+    /// Graphs run on the model's backend until `cancelled` is raised; after
+    /// that the next graph call fails and the request ends there.
+    fn run(&self, job: Job, cancelled: &AtomicBool) -> Result<NlpResult> {
         let started = Instant::now();
         let mut session = match self.cache.lock() {
             Ok(shared) => shared.clone(),
             Err(_) => Session::default(),
         };
+        let backend = cancel::Cancellable {
+            inner: self.kniv.backend(),
+            cancelled,
+        };
         let (raw, counts) = self
             .kniv
-            .run_raw_with(&job.request, &job.overrides, &mut session)
+            .run_raw_on(&backend, &job.request, &job.overrides, &mut session)
             .map_err(|e| run_error(&self.alias, e))?;
         self.merge_cache(&session);
 
