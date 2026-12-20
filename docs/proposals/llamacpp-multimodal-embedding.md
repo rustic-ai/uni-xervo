@@ -1,6 +1,6 @@
 # Multimodal Embedding and EmbeddingGemma 2 on `remote/llamacpp`
 
-**Status:** Draft, for review
+**Status:** Implemented in `0.21.0` (open decisions resolved, §11)
 **Created:** 2026-12-19
 **Author:** xervo team
 **Target release:** `0.21.0` (minor: one public enum changes, see §6)
@@ -31,7 +31,7 @@ built on; what is missing is one task module, three options and one input type.
   both remote and paid. There is no local path.
 - The existing `remote/llamacpp` text `Embed` already runs EmbeddingGemma 2 text,
   but cannot produce the smaller sizes and sends every input in one request,
-  which fails on large batches (§5.4).
+  which can outlast the request timeout on a large batch (§5.4).
 
 ## 3. Goals and non-goals
 
@@ -42,7 +42,8 @@ built on; what is missing is one task module, three options and one input type.
 - Matryoshka sizes on both `Embed` and `EmbedMultimodal`, with `dimensions()`
   always equal to the length of the returned vectors.
 - Inputs checked against the server's modalities before any request is sent.
-- Batches split so a large ingest does not overflow the server's shared context.
+- Batches split so each request of a large ingest finishes inside
+  `request_timeout_secs`.
 - Video expressible in `MultimodalBlock`, sent where the server supports it.
 
 ### Non-goals
@@ -71,10 +72,10 @@ Verified against the llama.cpp sources and model pages listed in §12. Items mar
 | Normalization | Done by the server (`--embd-normalize`, default 2, Euclidean). |
 | Matryoshka | No request field. The client keeps the first N values and normalizes again. |
 | Task prefixes | No server option. The client prepends them. |
-| Context | 8,192 tokens shared across every input in one request. The model guides recommend `--parallel 1`. |
+| Context | 8,192 tokens per input. The limit applies to each input, not the request: every input must fit `min(--ubatch-size, --ctx-size / --parallel)` tokens, and a request may carry any number of them (measured on b13368, §9a). The model guides recommend `--parallel 1`, which gives one slot the whole context. |
 | Formats | Images: jpeg, png, gif, bmp, tga, pnm; webp needs ffmpeg. Audio: mp3, wav, flac. Video: an H.264 MP4 decodes on b13368; other containers not tested. |
 | Audio | Works (a 17-second speech clip ranked correctly against captions), but the server logs it as experimental. |
-| Video | Supported by the model; **untested** through llama-server by anyone we found. |
+| Video | Supported by the model and confirmed through llama-server b13368 (§9a). |
 | One model per process | `--embeddings` makes a process embedding-only. Chat needs a second process, or router mode (`--models-preset`); whether router mode can mix an embedding-only and a chat preset is *unverified*. |
 | Legacy route | `POST /embedding` with `image_data` returns 200 and a text-only vector, silently dropping the image. This design never uses that route. |
 
@@ -100,10 +101,10 @@ Each `MultimodalInput` becomes one `{"content": [parts]}` element of `input`:
 | `Text(s)` | `{"type": "text", "text": s}` |
 | `Image(ImageInput::Bytes { data, media_type })` | `{"type": "image_url", "image_url": {"url": "data:<media_type>;base64,<data>"}}` |
 | `Image(ImageInput::Url(u))` | `{"type": "image_url", "image_url": {"url": u}}`, passed through; the server fetches only public addresses unless started with `--media-allow-private-urls` |
-| `Audio(AudioInput::Bytes { data, media_type })` | `{"type": "input_audio", "input_audio": {"data": <base64>, "format": f}}`, with `f` from the MIME type: `audio/wav`, `audio/x-wav`, `audio/wave` → `wav`; `audio/mpeg`, `audio/mp3` → `mp3`; `audio/flac`, `audio/x-flac` → `flac`. Any other type is rejected before sending. |
+| `Audio(AudioInput::Bytes { data, media_type })` | `{"type": "input_audio", "input_audio": {"data": <base64>, "format": f}}`, with `f` from the MIME type: `audio/wav`, `audio/x-wav`, `audio/wave`, `audio/vnd.wave` → `wav`; `audio/mpeg`, `audio/mp3`, `audio/x-mp3`, `audio/mpeg3` → `mp3`; `audio/flac`, `audio/x-flac` → `flac`. Any other type is rejected before sending. |
 | `Audio(AudioInput::Pcm { .. })` | Encoded to 16-bit WAV, then as above |
-| `Video(VideoInput::Bytes { .. })` (new, §6) | `{"type": "input_video", …}`, exact shape fixed in phase 0 |
-| `Video(VideoInput::Url(u))` (new, §6) | as above, by URL |
+| `Video(VideoInput::Bytes { data, media_type })` (new, §6) | `{"type": "input_video", "input_video": {"url": "data:<media_type>;base64,<data>"}}` (confirmed on b13368, §9a) |
+| `Video(VideoInput::Url(u))` (new, §6) | `{"type": "input_video", "input_video": {"url": u}}`, passed through |
 
 The request body is `{"model": <model_id>, "input": [...], "encoding_format": "float"}`.
 The response is parsed with the existing `parse_openai_embeddings_response`, with
@@ -132,26 +133,45 @@ The existing keys and their behavior do not change. In particular,
 `embedding_dimensions` keeps meaning "width the server returns".
 
 `modalities` is per alias because, as with chat vision, what a server accepts
-depends on how it was started (`--mmproj`), not on the model id. Video is not in
-the default because nobody has tested it through llama-server.
+depends on how it was started (`--mmproj`), not on the model id. Video works on
+b13368 but is not in the default: a clip expands into hundreds of tokens (669
+for a 2 s 160×120 clip), so a server has to be sized for it before an alias
+opts in (O5).
 
 Validation adds: `output_dimensions ≤ embedding_dimensions`; `modalities`
 non-empty, known values, no duplicates; `max_batch_inputs > 0`.
 
 ### 5.4 Batching
 
-The server's context is shared across every input in one request, and the model
-guides recommend `--parallel 1`. Sending a thousand inputs at once fails. Both
-`Embed` and `EmbedMultimodal` therefore split their input into chunks of
-`max_batch_inputs`, send them **in order, one at a time**, and concatenate the
-vectors. Sequential rather than concurrent, because with `--parallel 1`
+The server limits each *input*, not the request: every input must fit
+`min(--ubatch-size, --ctx-size / --parallel)` tokens, and a request may carry
+any number of them (§9a: 256 inputs totalling 453k tokens went through one
+request on `-c 2048 -ub 2048 --parallel 1`, and a 70 MB body returned 200).
+What grows with the request is the time it takes, and `request_timeout_secs`
+bounds each HTTP request. Both `Embed` and `EmbedMultimodal` therefore split
+their input into chunks of `max_batch_inputs`, so each request finishes inside
+`request_timeout_secs`, send them **in order, one at a time**, and concatenate
+the vectors. Sequential rather than concurrent, because with `--parallel 1`
 concurrency only queues on the server and makes timeouts more likely.
 
-The circuit breaker wraps each chunk's request separately, so one slow chunk does
-not hold the breaker for the whole batch.
+Sizing rule:
 
-The default of 8 is a starting point. Phase 2 measures it against an image-heavy
-batch and adjusts.
+```text
+max_batch_inputs × longest input (tokens) ÷ server tokens per second < request_timeout_secs
+```
+
+On a 4-thread CPU, 8 inputs of about 2,000 tokens took 52 s against the
+default 60 s. The alias-level `timeout` is different: it wraps the whole
+multi-chunk call, so it has to allow for every chunk.
+
+The slot rule: `--parallel` divides `--ctx-size` among slots, so
+`max_input_tokens` must fit `min(-ub, -c / -np)`.
+
+The circuit breaker wraps each chunk's request separately, so one slow chunk does
+not hold the breaker for the whole batch. An error from a chunk names the inputs
+it covered ("inputs 8..16 of 20"); the chunk is not retried input by input.
+
+The default stays 8.
 
 ### 5.5 Input checks before sending
 
@@ -175,10 +195,16 @@ counted ahead of time. That is the same reason the chat module has none.
 
 An overlong request is rejected by the server, and `map_llamacpp_status` already
 turns that into a non-retryable `RuntimeError::InferenceError` that names
-`--ubatch-size` and `--ctx-size`. As in `embed.rs`, these deterministic errors are
-returned from inside the breaker closure as `Ok(Err(..))`, so they do not trip it.
+`--ubatch-size` and `--ctx-size`. Like every deterministic error, it is returned
+from inside the breaker closure as `Ok(Err(..))` by the shared
+`call_through_breaker`, so it does not trip the breaker.
 
-The text `Embed` path keeps its `/tokenize` pre-pass unchanged.
+The text `Embed` path keeps its `/tokenize` pre-pass, now run for every input:
+the earlier shortcut that skipped texts of at most `max_input_tokens - 2`
+characters is wrong under SentencePiece byte fallback (Gemma turns 10
+hieroglyphs into 42 tokens), and `/tokenize` costs 0.3–1.4 ms against 8–234 ms
+for the embedding. An overlong text is tokenized a second time with
+`add_special: false` to find its trailing special tokens before it is cut.
 
 ### 5.7 Text through both tasks must agree
 
@@ -190,14 +216,22 @@ they differ, the fix lands before release, not as a note in the docs.
 
 ### 5.8 Errors
 
-| Situation | Error | Breaker |
-|---|---|---|
-| Block modality not in `modalities` | `CapabilityMismatch` | not called |
-| Unmapped audio MIME type, empty input | `Config` | not called |
-| Server rejects length | `InferenceError` naming `-ub` and `--ctx-size` | not counted |
-| Server rejects the media (no `--mmproj`: HTTP 500 "image input is not supported - hint: … provide the mmproj"; undecodable bytes: HTTP 500 "Failed to load image or audio file", both on b13368) | `InferenceError`, matched by message since the status is a plain 500 | not counted |
-| Wrong vector width | `ApiError` naming `embedding_dimensions` (existing `validate_dimensions`) | counted |
-| 5xx, timeout, connection | `Unavailable`, `Timeout` (existing mapping) | counted |
+One rule for every `remote/llamacpp` task: an error counts against the circuit
+breaker exactly when it is retryable.
+
+| Situation | Error | Retried | Breaker |
+|---|---|---|---|
+| Block modality not in `modalities` | `CapabilityMismatch` | no | not called |
+| Unmapped audio MIME type, empty input | `Config` | no | not called |
+| Server rejects length: HTTP 500 "too large to process" (`-ub`), HTTP 400 `exceed_context_size_error` "larger than the max context size" (`-c / -np`), or the older "exceeds the available context size" | `InferenceError` naming `-ub`, `--ctx-size` and `--parallel` | no | not counted |
+| Server rejects the media: no `--mmproj` (HTTP 500 "image input is not supported - hint: … provide the mmproj"), undecodable bytes (HTTP 500 "Failed to load image or audio file"), a media URL that answers 404 (HTTP 500 "Failed to download image", image or video) | `InferenceError` with the server's message, matched by message since the status is a plain 500 | no | not counted |
+| Other 4xx: HTTP 400 `invalid_request_error` ("host is not a public address", "cannot resolve host", "unsupported content[].type"), 404, … | `ApiError` with the server's message | no | not counted |
+| HTTP 413 (a proxy's body-size limit) | `ApiError` naming `max_batch_inputs` and the proxy limit | no | not counted |
+| HTTP 401, 403 | `Unauthorized` | no | not counted |
+| Wrong vector width | `ApiError` naming `embedding_dimensions` and the caller's index | no | not counted |
+| HTTP 408, timeout | `Timeout` | yes | counted |
+| HTTP 429 | `RateLimited` | yes | counted |
+| Other 5xx, connection refused or dropped | `Unavailable` | yes | counted |
 
 ## 6. Public API change: video input
 
@@ -242,17 +276,17 @@ to a server-dependent feature. See O1.
 
 ## 7. Server setup (documented, not managed)
 
-The module docs carry tested commands. Starting points, from the Unsloth and
-AtomicChat guides, to be confirmed in phase 0:
+The module docs carry tested commands, run on b13368 with the files from
+`unsloth/embeddinggemma-2-GGUF`:
 
 ```text
 # Text only
 llama-server -m embeddinggemma-2-Q8_0.gguf --embeddings --pooling mean \
   -c 8192 -b 8192 -ub 8192 --parallel 1 --port 8081
 
-# Text, image and audio
-llama-server -m embeddinggemma-2-Q8_0.gguf --mmproj mmproj-embeddinggemma-2-Q8_0.gguf \
-  --embeddings --pooling mean -c 8192 -b 8192 -ub 8192 --parallel 1 -ngl 99 --port 8081
+# Text, image, audio and video
+llama-server -m embeddinggemma-2-Q8_0.gguf --mmproj mmproj-BF16.gguf \
+  --embeddings --pooling mean -c 8192 -b 8192 -ub 8192 --parallel 1 --port 8081
 ```
 
 Example catalog entries:
@@ -362,6 +396,44 @@ Both media rejections are plain 500s that the first implementation mapped to
 now classified by message as permanent `InferenceError`s. Router mode and gmlx
 remain unverified.
 
+### Review follow-up (2026-12-20, same build)
+
+Error bodies, recorded verbatim (they are the fixtures in
+`tests/common/mock_http.rs` and the `llamacpp` unit tests):
+
+| Request | Result |
+|---|---|
+| A 1,702-token input on `-c 1024 --parallel 2` (512 tokens per slot) | HTTP 400, `exceed_context_size_error`, "input (1702 tokens) is larger than the max context size (512 tokens). skipping", with `n_prompt_tokens` and `n_ctx` |
+| A 3,002-token input on `-ub 2048` | HTTP 500, `server_error`, "input (3002 tokens) is too large to process. increase the physical batch size (current batch size: 2048)" |
+| `image_url` with `http://127.0.0.1:…` | HTTP 400, `invalid_request_error`, "host is not a public address: 127.0.0.1" |
+| `image_url` on an unresolvable host | HTTP 400, `invalid_request_error`, "cannot resolve host: …" |
+| `image_url` or `input_video` URL answering 404 | HTTP 500, `server_error`, "Failed to download image" (for video too) |
+| Audio on the server without `--mmproj` | HTTP 500, `server_error`, "audio input is not supported - hint: …" |
+| An image in a chat request to the server without `--mmproj` | HTTP 500, the same "image input is not supported" body |
+
+The context-overflow body was not recognised by the first classifier (it
+matched the type `exceed_context_size` exactly and the older text "exceeds the
+available context size"), so it became an `ApiError` that counted against the
+breaker: five such calls and valid requests got `Unavailable`.
+
+Batching and limits:
+
+- The limit is per input: 256 inputs totalling 453k tokens went through one
+  request in 64 s on `-c 2048 -ub 2048 --parallel 1`, and a 70 MB body
+  returned 200. Each input must fit `min(-ub, -c / -np)`.
+- Time is what a chunk risks: on a 4-thread CPU, 8 inputs of about 2,000
+  tokens took 52 s against the default 60 s `request_timeout_secs`. The
+  default `max_batch_inputs` of 8 stays.
+
+Tokenizing:
+
+- Gemma's tokenizer adds `<bos>` (2) and `<eos>` (1): "hello world" is
+  `[2, 23391, 1902, 1]` with `add_special: true` and `[23391, 1902]` without.
+- SentencePiece byte fallback: 10 Egyptian hieroglyphs (40 bytes) tokenize to
+  42 tokens, so no character or byte bound is safe for every tokenizer.
+- `/tokenize` took 0.3–1.4 ms against 8–234 ms for the embedding itself, so
+  `embed` now tokenizes every input.
+
 ## 10. Phasing
 
 | Phase | Work | Exit |
@@ -373,23 +445,21 @@ remain unverified.
 
 ## 11. Open decisions
 
-- **O1. Ship §6 first, alone?** It is a breaking change that does not depend on
-  any server. Shipping it separately keeps the provider work non-breaking.
-  Recommendation: yes, if `0.21.0` is not already close.
-- **O2. Text-only inputs in `EmbedMultimodal`.** Send them as `text` parts (simple,
-  one code path) or as plain strings through the token pre-pass (same path as
-  `Embed`, so parity is automatic, but two code paths and it depends on mixing
-  strings with content objects, which is unverified). Recommendation: `text`
-  parts, and rely on the §5.7 parity test.
-- **O3. Task prefixes in xervo.** Leave them to callers (current state), or add a
-  per-alias `prefix` option, with query and document as two aliases on the same
-  server, as Cohere's `input_type` does. Recommendation: leave to callers until a
-  second consumer needs it.
-- **O4. Enforce matching `output_dimensions`** across aliases that point at the
-  same model? It prevents a silent mismatch, but the catalog has no notion of
-  "same model" today. Recommendation: document only.
-- **O5. Video default.** Keep `video` out of the default `modalities` until a live
-  test passes on llama-server. Recommendation: yes.
+All five are resolved, as implemented in `0.21.0`.
+
+- **O1. Ship §6 first, alone?** Resolved: no. §6 shipped in the same `0.21.0`
+  release as the provider work, with an "Upgrading from 0.20" note, since the
+  release was already a minor bump.
+- **O2. Text-only inputs in `EmbedMultimodal`.** Resolved: `text` parts, one
+  code path. The §5.7 parity test passes (cosine ≥ 0.9999). Mixing plain
+  strings with content objects was later confirmed to work (§9a) but is not
+  used.
+- **O3. Task prefixes in xervo.** Resolved: left to callers.
+- **O4. Enforce matching `output_dimensions`** across aliases on the same
+  model? Resolved: documented only.
+- **O5. Video default.** Resolved: video works on b13368 but stays out of the
+  default `modalities`; an alias opts in by listing `"video"`, once the server
+  is sized for clips of hundreds of tokens.
 
 ## 12. References
 
