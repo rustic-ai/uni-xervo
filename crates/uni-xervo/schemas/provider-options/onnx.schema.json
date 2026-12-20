@@ -122,9 +122,10 @@
       "type": "string",
       "enum": [
         "v1",
-        "v7"
+        "v7",
+        "v8"
       ],
-      "description": "Which kniv NLP generation the model repo holds. Inferred from the repo (onnx/onnx_meta.json means v7) when omitted."
+      "description": "Which kniv NLP generation the model repo holds. Inferred from the repo when omitted: kniv.json or kniv_v8/__init__.py means v8, onnx/onnx_meta.json v7."
     },
     "onnx_path": {
       "type": "string",
@@ -136,7 +137,7 @@
     },
     "variant": {
       "type": "string",
-      "description": "kniv v7 precision fallback chain, e.g. \"\" (fp32), \"fp16\", or \"int8,fp16\": for each graph the first suffix that exists is used, else the fp32 file."
+      "description": "kniv precision fallback chain. v7: e.g. \"\" (fp32), \"fp16\", or \"int8,fp16\": for each graph the first suffix that exists is used, else the fp32 file. v8: default \"q8e,int8,fp16\"; \"fp32\" for full precision."
     },
     "calibration_path": {
       "type": "string",
@@ -145,6 +146,24 @@
     "label_bank_path": {
       "type": "string",
       "description": "Relative path to a kniv v7 label_bank.json inside the repo, which marks the relations whose thresholds were tuned. Default: label_bank.json."
+    },
+    "batch_windows": {
+      "type": "boolean",
+      "description": "kniv v8 only. Batch a document's windows per graph call (v8.1 releases); output equal up to float reordering. Default: false."
+    },
+    "verify_files": {
+      "type": "boolean",
+      "description": "kniv v8 only. Check every release file's SHA-256 at load. Default: false."
+    },
+    "max_concurrent": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "kniv v8 only. Requests run at once per loaded model. Default: the CPU count, capped at 4."
+    },
+    "label_cache_entries": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "kniv v8 only. Label embedding cache entries. Default: 256."
     },
     "image_size": {
       "type": "integer",
@@ -433,6 +452,18 @@
         },
         "label_bank_path": {
           "$ref": "#/properties/label_bank_path"
+        },
+        "batch_windows": {
+          "$ref": "#/properties/batch_windows"
+        },
+        "verify_files": {
+          "$ref": "#/properties/verify_files"
+        },
+        "max_concurrent": {
+          "$ref": "#/properties/max_concurrent"
+        },
+        "label_cache_entries": {
+          "$ref": "#/properties/label_cache_entries"
         }
       },
       "allOf": [
@@ -541,6 +572,150 @@
                 {
                   "required": [
                     "label_bank_path"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "not": {
+            "allOf": [
+              {
+                "anyOf": [
+                  {
+                    "required": [
+                      "batch_windows"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "verify_files"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "max_concurrent"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "label_cache_entries"
+                    ]
+                  }
+                ]
+              },
+              {
+                "anyOf": [
+                  {
+                    "required": [
+                      "onnx_path"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "label_maps_path"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "max_seq_len"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "calibration_path"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "label_bank_path"
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          "description": "kniv v8 keys (batch_windows, verify_files, max_concurrent, label_cache_entries) cannot be mixed with v1 keys or v7 file keys."
+        },
+        {
+          "if": {
+            "properties": {
+              "generation": {
+                "const": "v8"
+              }
+            },
+            "required": [
+              "generation"
+            ]
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "onnx_path"
+                  ]
+                },
+                {
+                  "required": [
+                    "label_maps_path"
+                  ]
+                },
+                {
+                  "required": [
+                    "max_seq_len"
+                  ]
+                },
+                {
+                  "required": [
+                    "calibration_path"
+                  ]
+                },
+                {
+                  "required": [
+                    "label_bank_path"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "generation": {
+                "enum": [
+                  "v1",
+                  "v7"
+                ]
+              }
+            },
+            "required": [
+              "generation"
+            ]
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "batch_windows"
+                  ]
+                },
+                {
+                  "required": [
+                    "verify_files"
+                  ]
+                },
+                {
+                  "required": [
+                    "max_concurrent"
+                  ]
+                },
+                {
+                  "required": [
+                    "label_cache_entries"
                   ]
                 }
               ]

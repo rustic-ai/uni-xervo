@@ -199,10 +199,16 @@ pub(crate) const BUNDLED_PROVIDERS: &[ProviderOptions] = &[
                     "onnx_path",
                     "label_maps_path",
                     "max_seq_len",
-                    // kniv v7 only.
+                    // kniv v7 and v8.
                     "variant",
+                    // kniv v7 only.
                     "calibration_path",
                     "label_bank_path",
+                    // kniv v8 only.
+                    "batch_windows",
+                    "verify_files",
+                    "max_concurrent",
+                    "label_cache_entries",
                 ],
             ),
             task(
@@ -441,35 +447,70 @@ fn as_object<'a>(
     }
 }
 
-/// Validate the kniv generation and reject options meant for the other one.
+/// Validate the kniv generation and reject options meant for another one.
 ///
-/// The two generations of the kniv NLP family take different options
-/// entirely: v1 names one graph and a 128-token cap, v7 reads its graph set
-/// and window size from `onnx/onnx_meta.json` and takes a precision variant
-/// instead. Mixing them is always a mistake, and catching it here means the
-/// error arrives before a multi-gigabyte download rather than after.
+/// The generations of the kniv NLP family take different options: v1 names
+/// one graph and a 128-token cap; v7 reads its graph set and window size
+/// from `onnx/onnx_meta.json` and takes a precision variant, a calibration
+/// file and a label bank; v8 reads everything from the release and takes a
+/// precision chain and execution settings. Mixing them is always a mistake,
+/// and catching it here means the error arrives before a multi-gigabyte
+/// download rather than after.
 fn validate_nlp_generation(provider_id: &str, map: &serde_json::Map<String, Value>) -> Result<()> {
     const V1_ONLY: [&str; 3] = ["onnx_path", "label_maps_path", "max_seq_len"];
+    // `variant` is v7 and v8; with a v8 marker in the release it is v8's.
     const V7_ONLY: [&str; 3] = ["variant", "calibration_path", "label_bank_path"];
+    const V7_FILES: [&str; 2] = ["calibration_path", "label_bank_path"];
+    const V8_ONLY: [&str; 4] = [
+        "batch_windows",
+        "verify_files",
+        "max_concurrent",
+        "label_cache_entries",
+    ];
 
     let generation = map.get("generation").and_then(Value::as_str);
     if let Some(g) = generation
-        && !matches!(g, "v1" | "v7")
+        && !matches!(g, "v1" | "v7" | "v8")
     {
         return Err(RuntimeError::Config(format!(
-            "Option 'generation' for provider '{provider_id}' must be one of: v1, v7"
+            "Option 'generation' for provider '{provider_id}' must be one of: v1, v7, v8"
         )));
     }
 
+    let declared_v8 = generation == Some("v8");
     let declared_v7 = generation == Some("v7");
     let declared_v1 = generation == Some("v1");
     let has_v7_key = V7_ONLY.iter().find(|k| map.contains_key(**k));
+    let has_v7_file = V7_FILES.iter().find(|k| map.contains_key(**k));
     let has_v1_key = V1_ONLY.iter().find(|k| map.contains_key(**k));
+    let has_v8_key = V8_ONLY.iter().find(|k| map.contains_key(**k));
 
     if let (Some(v7), Some(v1)) = (has_v7_key, has_v1_key) {
         return Err(RuntimeError::Config(format!(
             "Options '{v7}' (kniv v7) and '{v1}' (kniv v1 cascade) cannot both be set \
              for provider '{provider_id}'"
+        )));
+    }
+    if let Some(v8) = has_v8_key {
+        if let Some(other) = has_v1_key.or(has_v7_file) {
+            return Err(RuntimeError::Config(format!(
+                "Options '{v8}' (kniv v8) and '{other}' (an earlier kniv generation) cannot \
+                 both be set for provider '{provider_id}'"
+            )));
+        }
+        if declared_v1 || declared_v7 {
+            return Err(RuntimeError::Config(format!(
+                "Option '{v8}' applies to kniv v8 models only, and provider \
+                 '{provider_id}' declares \"generation\": \"{}\"",
+                generation.unwrap_or_default()
+            )));
+        }
+    }
+    if declared_v8 && let Some(other) = has_v1_key.or(has_v7_file) {
+        return Err(RuntimeError::Config(format!(
+            "Option '{other}' does not apply to a kniv v8 model for provider \
+             '{provider_id}'; v8 reads its graphs, calibration and label bank from \
+             the release"
         )));
     }
     if declared_v7 && let Some(v1) = has_v1_key {
@@ -842,6 +883,9 @@ fn validate_local_onnx_options(provider_id: &str, task: ModelTask, options: &Val
             ],
         )?;
         require_positive_u64(provider_id, map, "max_seq_len")?;
+        require_positive_u64(provider_id, map, "max_concurrent")?;
+        require_positive_u64(provider_id, map, "label_cache_entries")?;
+        require_bool_keys(provider_id, map, &["batch_windows", "verify_files"])?;
         validate_nlp_generation(provider_id, map)?;
     }
 

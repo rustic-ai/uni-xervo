@@ -77,11 +77,14 @@ pub(super) enum Generation {
     V1,
     /// kniv v7: eight graphs, word-level windows, schema extraction.
     V7,
+    /// kniv v8: kniv's own runtime, vendored ([`super::nlp_v8`]).
+    V8,
 }
 
 /// Option keys that only mean something for the v1 cascade.
 const V1_ONLY_KEYS: [&str; 3] = ["onnx_path", "label_maps_path", "max_seq_len"];
-/// Option keys that only mean something for v7.
+/// Option keys that imply v7 when no v8 marker is found. `variant` is shared
+/// with v8, so it implies v7 only for a release that is not v8.
 pub(super) const V7_ONLY_KEYS: [&str; 3] = ["variant", "calibration_path", "label_bank_path"];
 
 /// A local release directory, if `model_id` names one.
@@ -132,22 +135,29 @@ fn generation_from_meta(path: &Path) -> Generation {
 
 /// Decide which generation `spec` names, without building any session.
 ///
-/// Priority: an explicit `generation` option; then the v7-only option keys;
-/// then the repo's own `onnx/onnx_meta.json`, by its contents rather than
-/// its name ([`generation_from_meta`]). The probe costs one cached HTTP
-/// request for a repo and a read for a local directory; the same file is
-/// read again by [`resolve_artifacts`], from the cache.
+/// Priority: an explicit `generation` option; then the kniv v8 markers, a
+/// `kniv.json` or a `kniv_v8/__init__.py` in the release
+/// ([`super::nlp_v8::is_v8_release`], which reads a repo's file listing);
+/// then the v7 option keys; then the repo's own `onnx/onnx_meta.json`, by
+/// its contents rather than its name ([`generation_from_meta`]). The probes
+/// cost one cached API request and one cached HTTP request for a repo, and
+/// a few reads for a local directory; the metadata file is read again by
+/// [`resolve_artifacts`], from the cache.
 pub(super) async fn detect_generation(spec: &ModelAliasSpec) -> Result<Generation> {
     match spec.options.get("generation").and_then(Value::as_str) {
         Some("v1") => return Ok(Generation::V1),
         Some("v7") => return Ok(Generation::V7),
+        Some("v8") => return Ok(Generation::V8),
         Some(other) => {
             return Err(RuntimeError::Config(format!(
-                "Option 'generation' for alias '{}' must be 'v1' or 'v7', got '{other}'",
+                "Option 'generation' for alias '{}' must be 'v1', 'v7' or 'v8', got '{other}'",
                 spec.alias
             )));
         }
         None => {}
+    }
+    if super::nlp_v8::is_v8_release(spec).await {
+        return Ok(Generation::V8);
     }
     if V7_ONLY_KEYS.iter().any(|k| spec.options.get(*k).is_some()) {
         return Ok(Generation::V7);
@@ -405,6 +415,12 @@ impl KnivV7Model {
     }
 
     fn analyze_one(&self, request: &NlpRequest<'_>) -> Result<NlpResult> {
+        if let Some(field) = request.calibration.and_then(|o| o.v8_only_field()) {
+            return Err(RuntimeError::Config(format!(
+                "Calibration override '{field}' is kniv v8 only; alias '{}' serves a kniv v7 model",
+                self.alias
+            )));
+        }
         let units: Vec<Unit<'_>> = match request.turns {
             Some(turns) => text::turns_as_units(turns),
             None => text::paragraphs(request.text),
@@ -642,8 +658,36 @@ mod tests {
             serde_json::json!({"generation": "v1", "variant": "int8"}),
         );
         assert_eq!(detect_generation(&s).await.unwrap(), Generation::V1);
+        let s = spec("whatever/repo", serde_json::json!({"generation": "v8"}));
+        assert_eq!(detect_generation(&s).await.unwrap(), Generation::V8);
         let s = spec("whatever/repo", serde_json::json!({"generation": "v9"}));
-        assert!(detect_generation(&s).await.is_err());
+        let err = detect_generation(&s).await.unwrap_err().to_string();
+        assert!(err.contains("'v8'"), "{err}");
+    }
+
+    /// A v8 marker decides before the v7 option keys and the metadata: a
+    /// v8.0 release ships `onnx/onnx_meta.json` too, and `variant` is a v8
+    /// option as well.
+    #[tokio::test]
+    async fn a_v8_marker_wins_over_v7_keys_and_metadata() {
+        for marker in ["kniv.json", "kniv_v8/__init__.py"] {
+            let dir = release_dir(Some(V7_META));
+            let path = dir.path().join(marker);
+            std::fs::create_dir_all(path.parent().unwrap()).expect("mkdir");
+            std::fs::write(&path, "{}").expect("write");
+            for options in [
+                serde_json::json!({}),
+                serde_json::json!({"variant": "fp32"}),
+                serde_json::json!({"calibration_path": "c.json"}),
+            ] {
+                let s = spec(&dir.path().display().to_string(), options.clone());
+                assert_eq!(
+                    detect_generation(&s).await.unwrap(),
+                    Generation::V8,
+                    "{marker} {options}"
+                );
+            }
+        }
     }
 
     #[tokio::test]

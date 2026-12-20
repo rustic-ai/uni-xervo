@@ -320,6 +320,79 @@ async fn builder_rejects_non_string_v7_options() {
 }
 
 #[tokio::test]
+async fn builder_accepts_kniv_v8_options() {
+    build_nlp(serde_json::json!({
+        "generation": "v8",
+        "variant": "q8e,int8,fp16",
+        "intra_op_num_threads": 4,
+        "batch_windows": true,
+        "verify_files": false,
+        "max_concurrent": 2,
+        "label_cache_entries": 64,
+        "execution_providers": ["cpu"]
+    }))
+    .await
+    .expect("v8 options accepted");
+}
+
+#[tokio::test]
+async fn builder_rejects_earlier_options_on_a_declared_v8_model() {
+    for key in [
+        "onnx_path",
+        "label_maps_path",
+        "max_seq_len",
+        "calibration_path",
+        "label_bank_path",
+    ] {
+        let value = if key == "max_seq_len" {
+            serde_json::json!(128)
+        } else {
+            serde_json::json!("x")
+        };
+        let err = build_nlp(serde_json::json!({"generation": "v8", key: value}))
+            .await
+            .expect_err("rejected");
+        assert!(err.contains(key), "{key}: {err}");
+    }
+}
+
+#[tokio::test]
+async fn builder_rejects_v8_options_on_a_declared_v1_or_v7_model() {
+    for generation in ["v1", "v7"] {
+        let err = build_nlp(serde_json::json!({"generation": generation, "max_concurrent": 2}))
+            .await
+            .expect_err("rejected");
+        assert!(err.contains("max_concurrent"), "{generation}: {err}");
+    }
+}
+
+#[tokio::test]
+async fn builder_rejects_v8_options_mixed_with_earlier_ones() {
+    let err = build_nlp(serde_json::json!({"verify_files": true, "label_bank_path": "b"}))
+        .await
+        .expect_err("rejected");
+    assert!(
+        err.contains("verify_files") && err.contains("label_bank_path"),
+        "{err}"
+    );
+}
+
+#[tokio::test]
+async fn builder_rejects_mistyped_v8_options() {
+    for (key, value) in [
+        ("batch_windows", serde_json::json!("yes")),
+        ("verify_files", serde_json::json!(1)),
+        ("max_concurrent", serde_json::json!(0)),
+        ("label_cache_entries", serde_json::json!("many")),
+    ] {
+        let err = build_nlp(serde_json::json!({ key: value }))
+            .await
+            .expect_err("rejected");
+        assert!(err.contains(key), "{key}: {err}");
+    }
+}
+
+#[tokio::test]
 async fn builder_rejects_an_unknown_nlp_option() {
     let err = build_nlp(serde_json::json!({"schema_path": "schema.json"}))
         .await
