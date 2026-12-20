@@ -4,6 +4,42 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-20
+
+### Added
+
+- **kniv v8 support on `local/onnx`, through a vendored copy of the kniv
+  runtime, to be replaced by the kniv crate.** The
+  `dragonscale-ai/kniv-v8-{tiny,small,medium,large,xlarge-u,xlarge-d}-en`
+  releases, revisions `v8.0`, `v8.1`, `v8.1.1` and `main`, load as an
+  `NlpModel`. A release with `kniv.json` or `kniv_v8/__init__.py` is v8, or
+  set `"generation": "v8"`. The runtime is kniv's own, copied into
+  `provider/local_onnx/nlp_v8/vendor` by `scripts/vendor-kniv.sh` at a pinned
+  commit (see its `VENDORED.md` and `NOTICE`; Apache-2.0), on uni-xervo's
+  shared ONNX Runtime environment. v1 and v7 keep their own code paths.
+- v8 results fill every field a v7 result fills. kniv's full output (schema
+  1.0: open facts, verifier probabilities and verdicts, evidence, typed
+  values, warnings) is in the new `NlpResult::document`, as JSON, when a
+  request sets `NlpRequest::with_document(true)`; `with_reference_date`
+  resolves relative times in typed values.
+- `NlpCalibrationOverrides` gains the v8 settings `verifier`
+  (`NlpVerifierOverride`), `drop_proforms`, `span_boost`, `trim_articles` and
+  `open_facts`. v1 and v7 reject them with a `Config` error.
+- New `local/onnx` NLP options for v8: `batch_windows`, `verify_files`,
+  `max_concurrent` (requests at once per loaded model, default the CPU count
+  capped at 4) and `label_cache_entries`. `variant` defaults to
+  `"q8e,int8,fp16"` for v8. v8 runs on the CPU only; `execution_providers`
+  naming anything else is a `Config` error.
+- Goldens for `kniv-v8-tiny-en` `v8.1.1` at `q8e` and `fp32`, from the
+  upstream `kniv` CLI (`scripts/gen-kniv-v8-goldens.py`), and the
+  `nlp-kniv-v8*` acceptance suites.
+
+### Changed
+
+- The `sha2` dev-dependency moves to 0.11, the version the vendored runtime
+  uses. `provider-onnx` and `provider-onnx-dynamic` now pull in `half`,
+  `schemars`, `sha1` and `sha2`.
+
 ## [0.20.0] - 2026-11-19
 
 ### Upgrading from 0.19

@@ -5155,7 +5155,7 @@ checksum = "eaea85b334db583fe3274d12b4cd1880032beab409c0d774be044d4480ab9a94"
 
 [[package]]
 name = "uni-xervo"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -5196,7 +5196,7 @@ dependencies = [
 
 [[package]]
 name = "uni-xervo-pdf"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "async-trait",
  "hayro",
