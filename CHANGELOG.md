@@ -45,6 +45,11 @@ meaning. One error message changed: a misplaced
 - `NlpCalibrationOverrides` gains the v8 settings `verifier`
   (`NlpVerifierOverride`), `drop_proforms`, `span_boost`, `trim_articles` and
   `open_facts`. v1 and v7 reject them with a `Config` error.
+  `NlpVerifierOverride::Patch` holds an `NlpVerifierPatch`, which is
+  `#[non_exhaustive]` and built with `NlpVerifierPatch::default().with_*`
+  (`with_threshold`, `with_floor`, `with_veto`, `with_open_threshold`) and
+  `NlpVerifierOverride::patch`, so kniv's further verifier settings can be
+  added later without a break.
 - New `local/onnx` NLP options for v8: `batch_windows`, `verify_files`,
   `max_concurrent` (requests at once per loaded model, default the CPU count
   capped at 4) and `label_cache_entries`. `variant` defaults to
@@ -89,12 +94,55 @@ meaning. One error message changed: a misplaced
 - The `sha2` dev-dependency moves to 0.11, the version the vendored runtime
   uses. `provider-onnx` and `provider-onnx-dynamic` now pull in `half`,
   `schemars`, `sha1` and `sha2`.
+- kniv v8: `ModelInfo` gains `revision()` and `precision()`, with default
+  bodies returning `None`, so no implementation breaks. v8 reports the commit
+  its release was loaded from and its precision chain.
+- kniv v8: a request's schema is sent only where it is read. Relations go to
+  kniv only when facts are asked for (`FACTS`, `with_document(true)` or the
+  `open_facts` override), entity types only when entities are (`ENTITIES`,
+  which `FACTS` implies, the document or `open_facts`), so a request for
+  linguistic layers runs no relation graph. Requested output is unchanged.
+- kniv v8: a `reference_date` that is not an ISO date (`YYYY-MM-DD`) is
+  refused before inference, whether or not the document is asked for.
+- kniv v8: `inter_op_num_threads` on a v8 alias logs a warning (v8 always
+  runs one inter-op thread), as does `verify_files` on a v8.0 release, which
+  has no `kniv.json` to hold hashes and is not verified.
+- kniv detection: an option only v1 or v7 reads (`onnx_path`,
+  `label_maps_path`, `max_seq_len`, `calibration_path`, `label_bank_path`)
+  skips a repo's v8 probe, so v1 and v7 Hub loads make no extra listing
+  request. A listing that neither the Hub nor the cache answers is now an
+  error instead of a silent fallback to v7 or v1.
+- The v8 goldens test fails when the default release's goldens are missing,
+  counts facts as a multiset, and allows no differing decision on
+  darwin-arm64 with the bundled ONNX Runtime (where they were recorded) and
+  0.5% (at least one) elsewhere, down from 3%.
 
 ### Fixed
 
 - **Stereo PCM sent to Gemini.** The WAV encoder, now shared by
   `remote/gemini` and `remote/llamacpp`, averages interleaved channels to
   mono instead of writing them as mono samples at the wrong length.
+- **kniv v8 `max_concurrent` leak on cancellation.** A request's concurrency
+  permit was held by the async caller, so a request cancelled by a timeout
+  (which is retried) or by a failed sibling freed its slot while its work
+  ran on. The permit now moves into the blocking task, and a dropped request
+  stops at its next graph call through a forwarding backend that checks a
+  cancellation flag. The forwarding is exact: the goldens still match with
+  0 differences.
+- **kniv v8 offline loading.** A cached v8 release could not load without
+  the Hub, and a failed listing fell back to the v7 or v1 rules. Following
+  upstream kniv's cache layout, a complete download now records
+  `refs/<revision>` and `kniv-complete/<commit>/<chain>`; `HF_HUB_OFFLINE`
+  is honoured; a commit with a complete marker skips the listing; a transient
+  listing failure (connection, timeout, 5xx, 429) falls back to the cache,
+  while 401, 403 and 404 stay errors; and a partial cached snapshot fails
+  naming the missing files. Listing failures are logged at `warn`.
+- **The v7 loader refuses kniv v8 releases.** A v8.0 release ships a
+  v7-shaped `onnx/onnx_meta.json` and every v7 graph name; with
+  `"generation": "v7"` it is now a `Config` error instead of a v7 load.
+- **The packaged crate carries its LICENSE**, copied into
+  `crates/uni-xervo/`. `NOTICE` points at kniv's actual repository,
+  `milliondreams/Kniv` at commit `71f3c1e`.
 
 ### Documentation
 
@@ -105,6 +153,14 @@ meaning. One error message changed: a misplaced
 - The design is in `docs/proposals/llamacpp-multimodal-embedding.md`.
 - The kniv v8 design is in `docs/proposals/kniv-v8-support.md`; the NLP guide
   and the `local/onnx` reference cover v8.
+- kniv v8 docs: the NLP guide no longer lists `offset` and `rel_top` as
+  per-request overrides (they are not); `verify_files` is documented as v8.1
+  and later; the reference covers offline loading. The v8 goldens were
+  recorded with ONNX Runtime 1.31 (`ort` 2.0.0-rc.15, bundled by
+  `provider-onnx`); with `provider-onnx-dynamic` on an older ONNX Runtime, v8
+  is untested. The RFC records the accepted deviations: no `api-31` bump,
+  projection from per-window output, the vendor check run by hand rather than
+  in CI, and the offline design.
 
 ## [0.20.0] - 2026-11-19
 

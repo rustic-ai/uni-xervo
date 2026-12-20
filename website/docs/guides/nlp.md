@@ -425,17 +425,39 @@ for fact in doc["facts"].as_array().into_iter().flatten() {
 `document` is `None` for v1 and v7, and for v8 unless asked for.
 
 The v8 settings can be overridden per request through
-`NlpCalibrationOverrides`: `verifier` (`NlpVerifierOverride::Off`, or a patch
-of its thresholds), `drop_proforms`, `span_boost`, `trim_articles` and
-`open_facts`, besides the shared `unseen_offset`, `offset`, `rel_top`,
+`NlpCalibrationOverrides`: `verifier`, `drop_proforms`, `span_boost`,
+`trim_articles` and `open_facts`, besides the shared `unseen_offset`,
 `span_offset`, `coref_link_bias` and `entity_coref`. A v1 or v7 model rejects
 the v8-only ones. `rel_offsets` and `ent_o_bias` have no v8 equivalent and are
-rejected there.
+rejected there. `verifier` turns the fact verifier off, or replaces some of
+its thresholds:
+
+```rust
+use uni_xervo::traits::{NlpCalibrationOverrides, NlpVerifierOverride, NlpVerifierPatch};
+
+let mut strict = NlpCalibrationOverrides::default();
+strict.verifier = Some(NlpVerifierOverride::patch(
+    NlpVerifierPatch::default().with_threshold(0.7).with_veto(0.2),
+));
+let mut unverified = NlpCalibrationOverrides::default();
+unverified.verifier = Some(NlpVerifierOverride::Off);
+```
+
+A request's schema is sent only where it is read: relations when facts are
+asked for (`FACTS`, the document, or `open_facts`), entity types when
+entities are (`ENTITIES`, which `FACTS` implies, the document, or
+`open_facts`). A request for linguistic layers alone runs no relation graph.
+`with_reference_date` must be an ISO date (`2026-12-20`); it is checked before
+any inference, whether or not the document is asked for.
 
 v8 runs on the CPU only (`active_execution_providers()` is `["cpu"]`):
 accelerators were slower and changed facts. Requests run on the blocking pool,
 `max_concurrent` at a time per loaded model, and share one label-embedding
-cache, so a schema's labels are embedded once.
+cache, so a schema's labels are embedded once. A request whose caller stops
+waiting (a timeout, or a failed request beside it in one `analyze` call)
+stops at its next graph call, and its slot is free once it has stopped.
+`revision()` reports the commit the release was loaded from and `precision()`
+the precision chain.
 
 ## Label vocabularies
 

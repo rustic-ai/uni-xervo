@@ -143,7 +143,12 @@ Shared by the kniv generations:
 - `generation` (string, `"v1"`, `"v7"` or `"v8"`) — pins the generation
   instead of inferring it. Inference: a release with `kniv.json` or
   `kniv_v8/__init__.py` (read from the revision's file listing for a repo) is
-  v8. Otherwise a repo is v1 when it serves no
+  v8. A repo is not checked for these when an option only v1 or v7 reads is
+  set (`onnx_path`, `label_maps_path`, `max_seq_len`, `calibration_path`,
+  `label_bank_path`; not `variant`, which v8 reads too), and a listing that
+  neither the Hub nor the cache can answer is an error, never a v7 or v1
+  verdict. The v7 loader refuses a release carrying either v8 marker.
+  Otherwise a repo is v1 when it serves no
   `onnx/onnx_meta.json`, or serves one that parses and carries neither of the
   v7 keys `graphs` and `word_pool`; otherwise it is v7. The contents decide
   rather than the filename, because some v1 cascade releases —
@@ -191,7 +196,8 @@ kniv v8 only (`variant` is shared with v7):
 - `batch_windows` (bool, default `false`) — batch a document's windows per
   graph call (v8.1 releases). The output is equal up to float reordering.
 - `verify_files` (bool, default `false`) — check every file's SHA-256 against
-  the manifest at load.
+  the manifest at load. v8.1 and later only: a v8.0 release has no
+  `kniv.json` to hold hashes, so there it logs a warning and checks nothing.
 - `max_concurrent` (integer, default: the CPU count, capped at 4) — requests
   run at once per loaded model.
 - `label_cache_entries` (integer, default `256`) — label embedding cache size.
@@ -202,8 +208,25 @@ and v7's `calibration_path` and `label_bank_path` are rejected for v8, and
 the v8-only keys for a declared v1 or v7 model.
 
 `graph_optimization_level`, `intra_op_num_threads` and `inter_op_num_threads`
-apply here as on every task. Set `intra_op_num_threads` when the model runs
+apply here as on every task, except that v8 always runs one inter-op thread,
+as its goldens were recorded: `inter_op_num_threads` on a v8 alias logs a
+warning and is ignored. Set `intra_op_num_threads` when the model runs
 alongside an embedder, or ONNX Runtime takes every core.
+
+The v8 goldens were recorded with ONNX Runtime 1.31 (`ort` 2.0.0-rc.15, the
+runtime `provider-onnx` bundles). With `provider-onnx-dynamic` and an older
+system ONNX Runtime, v8 is untested.
+
+A v8 release loads offline once it has been loaded online. A complete
+download records `refs/<revision>` and a completion marker
+(`kniv-complete/<commit>/<precision chain>`) in the cache, in the layout
+upstream kniv uses. The listing is then skipped when `HF_HUB_OFFLINE=1` is
+set, or when the revision is a commit whose snapshot is complete. When the
+Hub cannot be reached (no connection, a timeout, a 5xx or a 429), the cached
+snapshot is used. A 401, 403 or 404 is an error. From the cache, every file
+the precision chain needs must be present; a partial snapshot fails with an
+error naming what is missing. A network failure never makes a release load as
+v7 or v1.
 
 On GPUs use `"variant": "fp16"`: the INT8 graphs use dynamic per-channel
 quantisation, which CUDA serves through its own CPU fallback.

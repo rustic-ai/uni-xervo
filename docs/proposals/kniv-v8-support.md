@@ -219,8 +219,9 @@ public signature, in a public error, or in a re-export.
 6. Writes `VENDORED.md` with the commit, the date, the file list and each
    file's SHA-256 before rewriting.
 
-Nobody edits files under `vendor/` by hand. CI checks that running the
-script on the recorded commit reproduces the tree byte for byte.
+Nobody edits files under `vendor/` by hand. `scripts/vendor-kniv.sh --check
+<checkout> <commit>` checks that running the script on the recorded commit
+reproduces the tree byte for byte. It is run by hand, not in CI (§15, D3).
 
 **Code rules.**
 
@@ -248,7 +249,15 @@ engine changes any tokenisation is checked by the goldens (§10).
 4. The existing v7 / v1 rules.
 
 For a Hub repo, steps 2 and 3 read the revision's file listing (one cached
-API request), not the files. For a local directory they are `is_file` checks.
+API request), not the files, or the cached snapshot when the Hub cannot be
+reached (§5.4, §15 D4). A listing neither can answer is an error: a network
+failure never makes a release v7 or v1. A repo is not probed when an option
+only v1 or v7 reads is set (`onnx_path`, `label_maps_path`, `max_seq_len`,
+`calibration_path`, `label_bank_path`); `variant` does not count, as v8
+reads it too. For a local directory they are `is_file` checks.
+
+A v8.0 release ships a v7-shaped `onnx/onnx_meta.json` and every v7 graph
+name, so the v7 loader refuses a release with either v8 marker.
 
 The wrapper only needs "v8 or not". v8.0 against v8.1 is decided inside the
 runtime (`v81::is_v81`: the manifest has a `marker_encoder` graph).
@@ -284,6 +293,16 @@ whole repository.
 
 Local directories skip steps 1–4.
 
+**Offline** (§15, D4). After a complete download the wrapper writes
+`refs/<revision>` (temporary file and rename) and upstream kniv's completion
+marker, `kniv-complete/<commit>/<chain>`, listing every file. The listing is
+skipped when `HF_HUB_OFFLINE` is set or the revision is a commit with a
+complete marker, and a listing that fails transiently (connection, timeout,
+5xx, 429) falls back to the cache; 401, 403 and 404 stand. From the cache,
+every file the chain needs must be in the snapshot (the marker's list, else
+`kniv.json`'s `files`, else v8.0's core metadata), or the load fails naming
+what is missing.
+
 ### 5.5 Loading and ONNX Runtime
 
 **Load.** `Kniv::from_dir(dir, &Options)` with options from §5.6. It reads
@@ -297,7 +316,7 @@ one too, and turns its errors into `Config` errors. If the release has no
 readable version (`kniv_v8/__init__.py` missing), the wrapper sets
 `Options::name` and reports the version as unknown, not an error.
 
-**ORT API level.** uni-xervo builds `ort` with `api-24`. `kniv-ort` uses
+**ORT API level.** Not raised in the implementation (§15, D1). uni-xervo builds `ort` with `api-24`. `kniv-ort` uses
 `SessionBuilder::with_auto_device`, which needs a newer level. rc.15 ships
 ORT 1.31, which is also what kniv's goldens are recorded on. Proposal: raise
 uni-xervo to `api-31`. Effect: users of `provider-onnx-dynamic` must supply
@@ -377,11 +396,14 @@ A kniv `Request` is built from each `NlpRequest`:
 | `tasks` | `linguistic = tasks ∩ (POS NER DEP SRL MORPH LEMMA SENTIMENT CLS COREF) ≠ ∅` |
 | none | `open_facts = false` by default; `true` with the `open_facts` override (below) |
 
-kniv returns every layer from one graph call, so `tasks` cannot save work
-beyond the `linguistic` switch. Layers that were computed but not requested
-are left out of the projected fields (§5.9), matching v7's behaviour.
-`ENTITIES` and `FACTS` are always computed; `FACTS` needs relations in the
-schema.
+kniv returns every layer from one graph call, so `tasks` saves work through
+the `linguistic` switch and the schema: relations are sent only when facts
+are read (`FACTS`, the document, or `open_facts`), entity types only when
+entities are (`ENTITIES`, which `FACTS` implies, the document, or
+`open_facts`). Flags are read `expanded()`, as the projection reads them.
+Layers that were computed but not requested are left out of the projected
+fields (§5.9), matching v7's behaviour. Entities are always computed;
+`FACTS` needs relations in the schema.
 
 Calibration overrides (`NlpCalibrationOverrides` → kniv `Overrides`):
 
@@ -396,7 +418,7 @@ New optional fields on `NlpCalibrationOverrides` (it is `#[non_exhaustive]`):
 
 | Field | Type | kniv |
 |---|---|---|
-| `verifier` | `Option<NlpVerifierOverride>`: `Off`, or a patch of `threshold`, `floor`, `veto`, `open_threshold` | `Overrides::verifier` |
+| `verifier` | `Option<NlpVerifierOverride>`: `Off`, or `Patch(NlpVerifierPatch)` (`threshold`, `floor`, `veto`, `open_threshold`; `#[non_exhaustive]`, built with `NlpVerifierPatch::default().with_*`) | `Overrides::verifier` |
 | `drop_proforms` | `Option<String>`: `"off"`, `"all"`, `"spatial"` | `Overrides::drop_proforms` |
 | `span_boost` | `Option<Option<f32>>`: `Some(None)` turns it off | `Overrides::span_boost` |
 | `trim_articles` | `Option<bool>` | `Overrides::trim_articles` |
@@ -404,14 +426,21 @@ New optional fields on `NlpCalibrationOverrides` (it is `#[non_exhaustive]`):
 
 v1 and v7 reject these with a `Config` error, as they cannot apply them.
 
-Inputs kniv refuses (empty text with no turns, a label name repeated with a
-different description, input over `max_input_bytes`, more than
-`max_relations`) come back as `Inference` errors with kniv's message.
+A label name repeated with a different description is refused by kniv, and
+comes back as an `Inference` error with kniv's message. Empty text with no
+turns, input over `max_input_bytes` and more than `max_relations` are the
+wrapper's own checks (kniv-core enforces none of them; upstream returns an
+empty output for empty input), also `Inference` errors. A `reference_date`
+that is not an ISO date is refused before inference, whether or not the
+document is asked for.
 
 ### 5.9 Results: the projected `NlpResult`
 
-Every v8 result fills the same fields a v7 result fills, from kniv's
-`Output` (with `OutputOptions { unit: Byte, keep_raw: false }`).
+Every v8 result fills the same fields a v7 result fills. The implementation
+projects from kniv's per-window output (`run_raw_with`'s `RawWindow`s, with
+the windows kniv built for the same input), not from the assembled `Output`
+(§15, D2); the tables below name the `Output` fields the projection agrees
+with.
 
 **Document-level fields**
 
@@ -495,8 +524,11 @@ marked `relative` and left unresolved, as kniv does.
   schema, so `plain`, `dep_rel`, `srl_roles`, `coref_spans`, `label`,
   `marker` (or its split) and `attr` sessions are built and the label cache
   holds the warmup relation.
-- `ModelInfo` → model id, revision commit, and the precision the release
-  loaded with.
+- `ModelInfo` → `model_id()`, plus two methods added to the trait with
+  default bodies (non-breaking): `revision()`, the commit the revision
+  resolved to (`None` for a local directory), and `precision()`, the
+  precision chain (such as `"q8e,int8,fp16"`). Which file each graph took is
+  logged at debug level at load.
 
 ### 5.12 Errors
 
@@ -507,9 +539,15 @@ marked `relative` and left unresolved, as kniv does.
 | `verify_files` hash mismatch | `Config` naming the file |
 | Unsupported option for v8, or non-CPU provider | `Config` naming the alias and option |
 | `rel_offsets` / `ent_o_bias` override on v8; v8-only override on v1/v7 | `Config` |
-| kniv input error | `Inference` with kniv's message |
+| kniv input error, or a wrapper input check | `Inference` |
+| Revision not in the cache offline, or a partial cached snapshot | `OnnxDownloadFailure` naming what is missing |
 | ORT failure | as other `local/onnx` models |
 | Blocking task panicked or was cancelled | `Inference("kniv request failed: …")` |
+
+A request whose caller drops its future (a timeout, a failed sibling in
+`try_join_all`) stops at its next graph call: it runs on a forwarding backend
+that checks a flag the future's drop guard raises. The concurrency permit is
+held by the blocking closure, so it is freed only once the work stops.
 
 kniv's `Error` never crosses the wrapper boundary.
 
@@ -531,7 +569,9 @@ All additive; no existing signature changes.
   builders; it gains fields the same way it gained `turns` and `schema`.)
 - `NlpCalibrationOverrides`: `verifier`, `drop_proforms`, `span_boost`,
   `trim_articles`, `open_facts`.
-- `NlpVerifierOverride` (new enum).
+- `NlpVerifierOverride` (new enum) and `NlpVerifierPatch` (its patch,
+  `#[non_exhaustive]` with a builder).
+- `ModelInfo::revision()` and `ModelInfo::precision()`, with default bodies.
 - `generation` option accepts `"v8"`; new options in §5.6.
 - Catalog: `nlp/default` unchanged in this release (O2).
 
@@ -607,9 +647,10 @@ darwin-arm64, kept outside git. uni-xervo does not copy them. Instead:
   upstream `kniv` CLI at the vendored commit.
 - The test loads each release through the wrapper and compares
   **decisions**: entities by type and span, facts by head, relation, tail,
-  polarity and modality. Margins and verifier probabilities within kniv's
-  per-graph tolerance (`eps.json`), with a small budget for flips on
-  decisions kniv marks fragile.
+  polarity and modality, facts as a multiset. Margins within 0.05. On the
+  recording platform (darwin-arm64, bundled ORT 1.31) every decision must
+  match; elsewhere 0.5% of decisions, at least one, may flip. Missing goldens
+  for the default release fail the test.
 - Runs in the acceptance suite (network on first run), not in the per-PR
   unit run.
 
@@ -681,7 +722,34 @@ one.
   scores, so `confidence` and `scores` are empty for v8. Accept, or ask
   upstream for scores in the output. Recommended: accept and document.
 
-## 15. References
+## 15. Accepted deviations
+
+Where the implementation differs from the design above, accepted in review:
+
+- **D1. No `api-31` bump.** `ort` stays at the crate's existing API level.
+  The ORT-environment patch drops `with_auto_device` and sets the CPU
+  provider explicitly (the §5.5 fallback), so nothing needed the newer level.
+  The goldens were recorded with ONNX Runtime 1.31 (`ort` 2.0.0-rc.15, which
+  `provider-onnx` bundles); `provider-onnx-dynamic` with an older ORT is
+  untested, as the release notes say.
+- **D2. Projection from per-window output.** §5.9 maps the assembled
+  `Output`; the projection reads kniv's per-window `RawWindow`s instead. Its
+  indices are already window-local (no id conversion), and it carries every
+  word and entity, a conversation's speakers included, which have no mention
+  in the assembled output. `document`, when asked for, is still the assembled
+  `Output`.
+- **D3. Vendor check not in CI.** `scripts/vendor-kniv.sh --check` needs a
+  kniv checkout at the vendored commit, which CI does not have. It is run
+  by hand on every refresh and before a release.
+- **D4. Offline loading.** §5.4 had the listing as the only way to resolve a
+  revision. The implementation follows upstream kniv's `hub.rs`: it records
+  `refs/<revision>` and a completion marker after a download, honours
+  `HF_HUB_OFFLINE`, skips the listing for a commit whose marker is complete,
+  falls back to the cache on transient listing failures (tried once, without
+  hf-hub's retries, when a complete snapshot is there), decides v8 from the
+  cached snapshot, and refuses a partial one naming what is missing.
+
+## 16. References
 
 - `milliondreams/Kniv` at the vendored commit: `README.md`,
   `docs/migration.md` §2, `docs/output.md`, `docs/values.md`,
