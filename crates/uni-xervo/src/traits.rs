@@ -170,6 +170,23 @@ pub trait ModelInfo: Send + Sync {
     fn active_execution_providers(&self) -> Vec<String> {
         Vec::new()
     }
+
+    /// The commit the model's revision resolved to, when the model knows it.
+    ///
+    /// `None` by default. kniv v8 on `local/onnx` reports the Hugging Face
+    /// commit its files were loaded from (`None` for a local directory).
+    fn revision(&self) -> Option<String> {
+        None
+    }
+
+    /// The precision the model was loaded at, when the model reports one.
+    ///
+    /// `None` by default. kniv v8 on `local/onnx` reports its precision chain,
+    /// such as `"q8e,int8,fp16"`: per graph, the first precision the release
+    /// publishes.
+    fn precision(&self) -> Option<String> {
+        None
+    }
 }
 
 /// A model that produces dense vector embeddings from text.

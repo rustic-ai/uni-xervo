@@ -251,6 +251,10 @@ struct KnivV8Model {
     labels: NlpLabelMaps,
     calibration: NlpCalibration,
     model_id: String,
+    /// The commit the revision resolved to; `None` for a local directory.
+    revision: Option<String>,
+    /// The precision chain the graphs were chosen with.
+    precision: String,
 }
 
 /// What a request on the blocking pool needs.
@@ -327,6 +331,15 @@ impl KnivV8Model {
             warn!(alias = %spec.alias, "{warning}");
         }
 
+        for name in manifest.graphs.keys() {
+            if let Some(file) = manifest
+                .graph_files(name, &options.variant)
+                .and_then(<[String]>::first)
+            {
+                debug!(alias = %spec.alias, graph = %name, file = %file, "kniv v8 graph file");
+            }
+        }
+
         let calibrated = read_calibrated(&dir)?;
         let calibration = calibration(manifest, &calibrated);
         let labels = label_maps(manifest);
@@ -355,6 +368,8 @@ impl KnivV8Model {
             labels,
             calibration,
             model_id: spec.model_id.clone(),
+            revision,
+            precision: options.variant,
         })
     }
 
@@ -618,6 +633,18 @@ impl crate::traits::ModelInfo for KnivV8Model {
     /// Always `["cpu"]`: kniv v8 runs on the CPU provider only.
     fn active_execution_providers(&self) -> Vec<String> {
         vec![OnnxExecutionProvider::Cpu.as_str().to_string()]
+    }
+
+    /// The commit the alias's revision resolved to (`None` for a local
+    /// release directory).
+    fn revision(&self) -> Option<String> {
+        self.revision.clone()
+    }
+
+    /// The precision chain, such as `"q8e,int8,fp16"`; which file each graph
+    /// took is logged at debug level when the model loads.
+    fn precision(&self) -> Option<String> {
+        Some(self.precision.clone())
     }
 }
 
