@@ -220,7 +220,10 @@ fn comparison_mode(p: &Provenance) -> (bool, String) {
     };
     let bytes = std::fs::read(&lib)
         .unwrap_or_else(|e| panic!("read ORT_DYLIB_PATH {}: {e}", lib.to_string_lossy()));
-    let sha = format!("{:x}", sha2::Sha256::digest(&bytes));
+    let sha: String = sha2::Sha256::digest(&bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
     if sha == p.library_sha256 {
         (
             true,
