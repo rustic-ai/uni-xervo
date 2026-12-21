@@ -159,6 +159,13 @@ meaning. One error message changed: a misplaced
 
 ### Fixed
 
+- `ModelRuntime::verify` and `verify_all` now return a future that is `Send`
+  for every lifetime, so they can be called inside `tokio::spawn`,
+  `pyo3_async_runtimes::tokio::future_into_py` and other code that requires
+  a `Send` future. In 0.20.0 such callers failed to compile with
+  "implementation of `FnOnce` is not general enough" (#73). New compile-time
+  tests check every public async method of `ModelRuntime` and of the PDF
+  extractor.
 - **`remote/llamacpp` context overflow opened the circuit breaker.**
   llama-server build 13368 reports an input longer than one slot's context
   (`--ctx-size` divided by `--parallel`) as HTTP 400
