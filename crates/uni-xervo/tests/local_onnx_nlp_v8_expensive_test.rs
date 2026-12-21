@@ -61,8 +61,8 @@ use uni_xervo::api::{ModelAliasSpec, ModelTask, WarmupPolicy};
 use uni_xervo::provider::LocalOnnxProvider;
 use uni_xervo::runtime::ModelRuntime;
 use uni_xervo::traits::{
-    ExtractionSchema, LabelSpec, NlpCalibrationOverrides, NlpModel, NlpRequest, NlpResult,
-    NlpTasks, Turn,
+    ExtractionSchema, LabelSpec, NlpCalibrationOverrides, NlpFactSource, NlpModel, NlpRequest,
+    NlpResult, NlpTasks, Turn,
 };
 
 const DEFAULT_MODEL: &str = "dragonscale-ai/kniv-v8-tiny-en";
@@ -302,6 +302,51 @@ async fn unrequested_layers_stay_empty_and_document_is_opt_in() {
     assert!(r.tokens.iter().all(|t| t.pos.is_none() && t.dep.is_none()));
     assert!(r.frames.is_empty() && r.speech_acts.is_empty());
     assert!(r.windows.iter().all(|w| w.facts.is_empty()));
+}
+
+#[tokio::test]
+async fn the_release_bank_limits_and_fact_sources_are_exposed() {
+    require_expensive!();
+    let model = load(serde_json::json!({})).await;
+    let bank = model.known_relations();
+    assert!(!bank.is_empty(), "the release has a label bank");
+    assert!(bank.iter().all(|r| !r.name.is_empty()));
+    let cal = model.calibration().expect("a calibration");
+    assert!(
+        cal.rel_offsets
+            .keys()
+            .all(|k| bank.iter().any(|r| &r.name == k)),
+        "calibrated relations are in the bank"
+    );
+    assert!(cal.drop_proforms.is_some() && cal.trim_articles.is_some());
+    let limits = model.limits().expect("limits");
+    assert!(limits.max_input_bytes > 0 && limits.max_relations > 0);
+
+    // the typed facts carry the source the assembled output gives them
+    let schema = schema();
+    let r = model
+        .analyze(vec![
+            NlpRequest::new(PROSE, NlpTasks::FACTS)
+                .with_schema(&schema)
+                .with_document(true),
+        ])
+        .await
+        .expect("analyze")
+        .remove(0);
+    let doc = r.document.as_ref().expect("document");
+    let doc_route = doc["facts"]
+        .as_array()
+        .expect("facts")
+        .iter()
+        .filter(|f| f["source"] == "route")
+        .count();
+    let facts: Vec<_> = r.windows.iter().flat_map(|w| &w.facts).collect();
+    let route = facts
+        .iter()
+        .filter(|f| f.source == NlpFactSource::Route)
+        .count();
+    assert_eq!(facts.len(), doc["facts"].as_array().unwrap().len());
+    assert_eq!(route, doc_route);
 }
 
 #[tokio::test]

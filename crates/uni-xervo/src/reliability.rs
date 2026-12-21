@@ -1088,6 +1088,18 @@ impl crate::traits::NlpModel for InstrumentedNlpModel {
         self.inner.label_maps()
     }
 
+    fn calibration(&self) -> Option<&crate::traits::NlpCalibration> {
+        self.inner.calibration()
+    }
+
+    fn known_relations(&self) -> &[crate::traits::LabelSpec] {
+        self.inner.known_relations()
+    }
+
+    fn limits(&self) -> Option<&crate::traits::NlpLimits> {
+        self.inner.limits()
+    }
+
     async fn warmup(&self) -> Result<()> {
         self.inner.warmup().await
     }
@@ -1386,6 +1398,9 @@ mod tests {
     /// to verify the instrumentation wrapper forwards introspection methods.
     struct LabelMapNlpModel {
         labels: crate::traits::NlpLabelMaps,
+        calibration: crate::traits::NlpCalibration,
+        relations: Vec<crate::traits::LabelSpec>,
+        limits: crate::traits::NlpLimits,
     }
 
     #[async_trait]
@@ -1403,6 +1418,18 @@ mod tests {
 
         fn label_maps(&self) -> Option<&crate::traits::NlpLabelMaps> {
             Some(&self.labels)
+        }
+
+        fn calibration(&self) -> Option<&crate::traits::NlpCalibration> {
+            Some(&self.calibration)
+        }
+
+        fn known_relations(&self) -> &[crate::traits::LabelSpec] {
+            &self.relations
+        }
+
+        fn limits(&self) -> Option<&crate::traits::NlpLimits> {
+            Some(&self.limits)
         }
     }
 
@@ -1430,7 +1457,22 @@ mod tests {
             cls: vec!["statement".to_string(), "question".to_string()],
             ..Default::default()
         };
-        let inner: Arc<dyn crate::traits::NlpModel> = Arc::new(LabelMapNlpModel { labels });
+        let calibration = crate::traits::NlpCalibration {
+            rel_top: 3,
+            ..Default::default()
+        };
+        let inner: Arc<dyn crate::traits::NlpModel> = Arc::new(LabelMapNlpModel {
+            labels,
+            calibration,
+            relations: vec![crate::traits::LabelSpec::described(
+                "author",
+                "who wrote it",
+            )],
+            limits: crate::traits::NlpLimits {
+                max_input_bytes: 1000,
+                max_relations: 8,
+            },
+        });
         let wrapped = InstrumentedNlpModel {
             inner,
             alias: "nlp/x".to_string(),
@@ -1448,6 +1490,9 @@ mod tests {
             Some("0123456789abcdef0123456789abcdef01234567")
         );
         assert_eq!(wrapped.precision().as_deref(), Some("q8e,int8,fp16"));
+        assert_eq!(wrapped.calibration().map(|c| c.rel_top), Some(3));
+        assert_eq!(wrapped.known_relations()[0].name, "author");
+        assert_eq!(wrapped.limits().map(|l| l.max_relations), Some(8));
     }
 
     /// A model without label maps reports `None` through the wrapper, confirming
@@ -1463,6 +1508,9 @@ mod tests {
             retry: None,
         };
         assert!(wrapped.label_maps().is_none());
+        assert!(wrapped.calibration().is_none());
+        assert!(wrapped.known_relations().is_empty());
+        assert!(wrapped.limits().is_none());
         assert_eq!(wrapped.revision(), None, "the trait default");
         assert_eq!(wrapped.precision(), None, "the trait default");
     }

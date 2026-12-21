@@ -53,10 +53,13 @@ use crate::error::{Result, RuntimeError};
 #[cfg(feature = "provider-onnx-dynamic")]
 use crate::provider::onnx_ep::preflight_ort_dylib;
 use crate::provider::onnx_ep::{OnnxExecutionProvider, SessionConfig};
-use crate::traits::{NlpCalibration, NlpLabelMaps, NlpModel, NlpRequest, NlpResult, NlpTasks};
+use crate::traits::{
+    LabelSpec, NlpCalibration, NlpLabelMaps, NlpLimits, NlpModel, NlpRequest, NlpResult, NlpTasks,
+    NlpVerifierScope, NlpVerifierSettings, NlpVerifierSpeakers,
+};
 use ort::session::builder::GraphOptimizationLevel;
 
-use vendor::core::manifest::{EntityCoref, Manifest};
+use vendor::core::manifest::{DropProforms, EntityCoref, Manifest, SpeakerMode, VerifierScope};
 use vendor::core::output::{OffsetUnit, RawWindow};
 use vendor::core::pipeline::run::{Request, Session};
 use vendor::core::schema::LabelCache;
@@ -250,6 +253,8 @@ struct KnivV8Model {
     permits: Arc<Semaphore>,
     labels: NlpLabelMaps,
     calibration: NlpCalibration,
+    known_relations: Vec<LabelSpec>,
+    limits: NlpLimits,
     model_id: String,
     /// The commit the revision resolved to; `None` for a local directory.
     revision: Option<String>,
@@ -343,6 +348,18 @@ impl KnivV8Model {
         let calibrated = read_calibrated(&dir)?;
         let calibration = calibration(manifest, &calibrated);
         let labels = label_maps(manifest);
+        let known_relations = kniv
+            .relations()
+            .iter()
+            .map(|l| LabelSpec {
+                name: l.name.clone(),
+                description: l.description.clone(),
+            })
+            .collect();
+        let limits = NlpLimits {
+            max_input_bytes: manifest.limits.max_input_bytes,
+            max_relations: usize::try_from(manifest.limits.max_relations).unwrap_or(usize::MAX),
+        };
         info!(
             alias = %spec.alias,
             model_id = %spec.model_id,
@@ -367,6 +384,8 @@ impl KnivV8Model {
             permits: Arc::new(Semaphore::new(options.max_concurrent)),
             labels,
             calibration,
+            known_relations,
+            limits,
             model_id: spec.model_id.clone(),
             revision,
             precision: options.variant,
@@ -606,6 +625,32 @@ fn calibration(manifest: &Manifest, calibrated: &[String]) -> NlpCalibration {
             EntityCoref::None => "none",
         }
         .to_string(),
+        verifier: s.verifier().map(|v| NlpVerifierSettings {
+            threshold: v.threshold as f32,
+            floor: v.floor as f32,
+            veto: v.veto as f32,
+            open_threshold: v.open_threshold as f32,
+            speakers: match v.speakers {
+                SpeakerMode::Margin => NlpVerifierSpeakers::Margin,
+                SpeakerMode::Verifier => NlpVerifierSpeakers::Verifier,
+            },
+            scope: match v.scope {
+                VerifierScope::Trained => NlpVerifierScope::Trained,
+                VerifierScope::Conversation => NlpVerifierScope::Conversation,
+                VerifierScope::All => NlpVerifierScope::All,
+            },
+        }),
+        // the names the per-request override takes
+        drop_proforms: Some(
+            match s.drop_proforms {
+                DropProforms::Off => "off",
+                DropProforms::All => "all",
+                DropProforms::Spatial => "spatial",
+            }
+            .to_string(),
+        ),
+        span_boost: s.span_boost.map(|b| b as f32),
+        trim_articles: Some(s.trim_articles),
     }
 }
 
@@ -671,6 +716,14 @@ impl NlpModel for KnivV8Model {
 
     fn calibration(&self) -> Option<&NlpCalibration> {
         Some(&self.calibration)
+    }
+
+    fn known_relations(&self) -> &[LabelSpec] {
+        &self.known_relations
+    }
+
+    fn limits(&self) -> Option<&NlpLimits> {
+        Some(&self.limits)
     }
 
     async fn warmup(&self) -> Result<()> {
@@ -811,6 +864,27 @@ mod tests {
             expected.map(|o| o as f32)
         );
         assert!(["all", "compatible", "none"].contains(&c.entity_coref.as_str()));
+
+        // the settings a request can override are read back as kniv
+        // resolves them
+        let s = Settings::new(&m, &["employer".to_string()]);
+        match (s.verifier(), &c.verifier) {
+            (Some(v), Some(cv)) => {
+                assert_eq!(cv.threshold, v.threshold as f32);
+                assert_eq!(cv.floor, v.floor as f32);
+                assert_eq!(cv.veto, v.veto as f32);
+                assert_eq!(cv.open_threshold, v.open_threshold as f32);
+            }
+            (None, None) => {}
+            (v, cv) => panic!("verifier {v:?} read back as {cv:?}"),
+        }
+        assert!(
+            ["off", "all", "spatial"].contains(&c.drop_proforms.as_deref().unwrap()),
+            "{:?}",
+            c.drop_proforms
+        );
+        assert_eq!(c.span_boost, s.span_boost.map(|b| b as f32));
+        assert_eq!(c.trim_articles, Some(s.trim_articles));
     }
 
     #[test]
