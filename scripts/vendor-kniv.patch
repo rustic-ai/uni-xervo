@@ -1,0 +1,351 @@
+diff --git a/kniv/model.rs b/kniv/model.rs
+index 0335b11..68b6228 100644
+--- a/kniv/model.rs
++++ b/kniv/model.rs
+@@ -13,7 +13,7 @@ use crate::provider::local_onnx::nlp_v8::vendor::core::schema::{Label, LabelCach
+ use crate::provider::local_onnx::nlp_v8::vendor::core::settings::{Overrides, Settings};
+ use crate::provider::local_onnx::nlp_v8::vendor::core::window::Input;
+ use crate::provider::local_onnx::nlp_v8::vendor::core::{Error, Result};
+-use crate::provider::local_onnx::nlp_v8::vendor::ort::{Device, LoadOptions, OrtBackend};
++use crate::provider::local_onnx::nlp_v8::vendor::ort::{Device, Host, LoadOptions, OrtBackend};
+ use serde_json::Value;
+ 
+ pub use crate::provider::local_onnx::nlp_v8::vendor::core::pipeline::run::Request;
+@@ -62,6 +62,8 @@ pub struct Options {
+     /// batched graphs; off, calls are made one window at a time, as the
+     /// reference makes them.
+     pub batch: bool,
++    /// Session settings of the host crate.
++    pub host: Host,
+ }
+ 
+ impl Default for Options {
+@@ -73,6 +75,7 @@ impl Default for Options {
+             verify: false,
+             name: None,
+             batch: false,
++            host: Host::default(),
+         }
+     }
+ }
+@@ -167,7 +170,7 @@ impl crate::provider::local_onnx::nlp_v8::vendor::core::Backend for Recorder<'_>
+ /// A request schema: the relations to extract and, optionally, entity types
+ /// (the default entity head when none) and facts per pair.
+ ///
+-/// ```
++/// ```ignore
+ /// let schema = kniv::Schema::new()
+ ///     .relation("lives in", Some("the place where the head resides"))
+ ///     .relation("employer", None)
+@@ -275,7 +278,7 @@ impl Kniv {
+         };
+         let (model, base, calibrated) = crate::provider::local_onnx::nlp_v8::vendor::core::model::build(manifest, &parts)?;
+         let manifest = &model.manifest;
+-        let mut backend = OrtBackend::new()?;
++        let mut backend = OrtBackend::new(options.host.clone())?;
+         let cpu = LoadOptions {
+             device: Device::Cpu,
+             strict: false,
+@@ -352,82 +355,6 @@ impl Kniv {
+         })
+     }
+ 
+-    /// Loads `repo` (for example `dragonscale-ai/kniv-v8-tiny-en`) at
+-    /// `revision` (a tag such as `v8.0`, or a commit) from the Hugging Face
+-    /// Hub, downloading only what `options.variant` needs.
+-    #[cfg(feature = "hub")]
+-    pub fn from_hub(
+-        repo: &str,
+-        revision: &str,
+-        options: &Options,
+-        hub: &crate::provider::local_onnx::nlp_v8::vendor::kniv::hub::HubOptions,
+-    ) -> Result<Self> {
+-        let dir = crate::provider::local_onnx::nlp_v8::vendor::kniv::hub::snapshot(repo, revision, &options.variant, hub)?;
+-        let name = repo.rsplit('/').next().map(str::to_string);
+-        let options = Options {
+-            name: options.name.clone().or(name),
+-            ..options.clone()
+-        };
+-        Self::from_dir(dir, &options)
+-    }
+-
+-    /// The release with the domain pack in `dir` over it (`kniv-pack-1`).
+-    /// `base`: the Hub repo and revision this release is (default:
+-    /// `dragonscale-ai/<name>` at `v<major>.<minor>` from its manifest).
+-    /// The pack's graphs replace the base's at every precision, on the CPU;
+-    /// its `rel_offsets` merge over the base's and its `span_offset`, if set,
+-    /// replaces the base's; its schema is the default for requests that name
+-    /// no relations or entity types.
+-    ///
+-    /// A second `with_pack` replaces the first: the release is reloaded from
+-    /// its directory with the options it was loaded with, and the new pack
+-    /// is merged over that pristine base, so nothing of the earlier pack
+-    /// (graphs, `rel_offsets`, `span_offset`, `unverified`, files, schema)
+-    /// carries over.
+-    pub fn with_pack(mut self, dir: impl AsRef<Path>, base: Option<(&str, &str)>) -> Result<Self> {
+-        if self.pack.is_some() {
+-            self = Self::from_dir(&self.root, &self.options)?;
+-        }
+-        let (repo, rev) = match base {
+-            Some((r, v)) => (r.to_string(), v.to_string()),
+-            None => crate::provider::local_onnx::nlp_v8::vendor::kniv::pack::default_base(&self.model.manifest),
+-        };
+-        let p = crate::provider::local_onnx::nlp_v8::vendor::kniv::pack::load(dir.as_ref(), &self.model.manifest, &repo, &rev)?;
+-        let cpu = LoadOptions {
+-            device: Device::Cpu,
+-            strict: false,
+-            threads: self.threads,
+-        };
+-        for (name, path) in &p.graphs {
+-            self.backend.register(name, path, cpu);
+-            self.gpu_graphs.retain(|g| g != name);
+-        }
+-        self.model.manifest = p.merged.manifest;
+-        self.base = Settings::new(&self.model.manifest, &self.calibrated);
+-        self.pack = Some(p.merged.schema);
+-        // a pack's graphs are checked for their signature, not for a batch
+-        // axis: they run one window at a time
+-        if let Some(b) = self.batcher.as_mut() {
+-            for (name, _) in &p.graphs {
+-                b.graphs.remove(name);
+-            }
+-        }
+-        if let Ok(mut st) = self.session.lock() {
+-            *st = Session::default();
+-        }
+-        Ok(self)
+-    }
+-
+-    /// Loads the release in `base` with the domain pack in `pack` over it
+-    /// ([`Kniv::with_pack`]).
+-    pub fn from_pack(
+-        base: impl AsRef<Path>,
+-        pack: impl AsRef<Path>,
+-        options: &Options,
+-    ) -> Result<Self> {
+-        Self::from_dir(base, options)?.with_pack(pack, None)
+-    }
+-
+     /// Notes from loading (for example a device request that fell back to
+     /// the CPU).
+     pub fn warnings(&self) -> &[String] {
+@@ -918,43 +845,6 @@ pub fn labels_from_str(s: &str) -> Result<Vec<Label>> {
+     crate::provider::local_onnx::nlp_v8::vendor::core::model::labels_from_str(s)
+ }
+ 
+-#[cfg(feature = "tasks")]
+-#[cfg(feature = "tasks")]
+-impl Kniv {
+-    /// `entries` with `vector` set from the text `entity type: {type}.
+-    /// {name}. {description}` (`docs/tasks.md` 6), for `link`'s embedding
+-    /// layer. Callers keep the returned entries, so later runs skip the
+-    /// encoding.
+-    pub fn embed_known(
+-        &self,
+-        entries: &[kniv_tasks::link::KnownEntity],
+-    ) -> Result<Vec<kniv_tasks::link::KnownEntity>> {
+-        let texts: Vec<String> = entries.iter().map(kniv_tasks::link::known_text).collect();
+-        let vs = self.embed_texts(&texts)?;
+-        Ok(entries
+-            .iter()
+-            .zip(vs)
+-            .map(|(e, v)| kniv_tasks::link::KnownEntity {
+-                vector: Some(v),
+-                ..e.clone()
+-            })
+-            .collect())
+-    }
+-}
+-
+-#[cfg(feature = "tasks")]
+-impl kniv_tasks::matching::Embed for Kniv {
+-    /// [`Kniv::embed`]; on an error no vectors, so nothing matches by
+-    /// similarity.
+-    fn embed(&self, texts: &[String]) -> Vec<Vec<f32>> {
+-        Kniv::embed(self, texts).unwrap_or_default()
+-    }
+-
+-    fn embed_raw(&self, texts: &[String]) -> Vec<Vec<f32>> {
+-        Kniv::embed_texts(self, texts).unwrap_or_default()
+-    }
+-}
+-
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+diff --git a/ort.rs b/ort.rs
+index d25af93..7addeb0 100644
+--- a/ort.rs
++++ b/ort.rs
+@@ -23,9 +23,8 @@ use std::path::{Path, PathBuf};
+ use std::sync::{Mutex, OnceLock};
+ 
+ use crate::provider::local_onnx::nlp_v8::vendor::core::{Backend, Error, NamedTensors, Result, Tensor, TensorData};
+-use ort::environment::Environment;
++use crate::provider::onnx_ep::{OnnxExecutionProvider, SessionConfig, build_session, ort_environment};
+ use ort::session::Session;
+-use ort::session::builder::{AutoDevicePolicy, SessionBuilder};
+ use ort::value::{DynValue, TensorElementType};
+ 
+ /// ONNX Runtime version the release is gated on.
+@@ -54,6 +53,45 @@ impl std::str::FromStr for Device {
+     }
+ }
+ 
++/// Session settings of the host crate (uni-xervo): every graph session is
++/// built by its `onnx_ep::build_session`, under its one ONNX Runtime
++/// environment. kniv's own choices stay on top: the CPU provider only, and
++/// one inter-op thread (graph nodes run one after another, as recorded).
++#[derive(Debug, Clone)]
++pub struct Host {
++    /// Model alias, for errors and logs.
++    pub alias: String,
++    /// Optimisation level and threads; the provider list and inter-op
++    /// threads are replaced as above.
++    pub session: SessionConfig,
++}
++
++impl Default for Host {
++    fn default() -> Self {
++        Self {
++            alias: "kniv".to_owned(),
++            session: SessionConfig {
++                execution_providers: None,
++                optimization_level: ort::session::builder::GraphOptimizationLevel::All,
++                intra_threads: None,
++                inter_threads: None,
++                accelerator_check: Default::default(),
++            },
++        }
++    }
++}
++
++impl Host {
++    fn config(&self, options: LoadOptions) -> SessionConfig {
++        SessionConfig {
++            execution_providers: Some(vec![OnnxExecutionProvider::Cpu]),
++            intra_threads: options.threads.or(self.session.intra_threads),
++            inter_threads: Some(1),
++            ..self.session.clone()
++        }
++    }
++}
++
+ /// Options for loading one graph.
+ #[derive(Debug, Clone, Copy, Default)]
+ pub struct LoadOptions {
+@@ -80,17 +118,21 @@ struct Slot {
+ /// graph never pays for loading it).
+ #[derive(Debug)]
+ pub struct OrtBackend {
+-    env: Environment,
++    host: Host,
+     sessions: BTreeMap<String, Slot>,
+ }
+ 
+ impl OrtBackend {
+     /// An empty backend; add graphs with [`OrtBackend::load`]. All backends
+-    /// in a process share one ONNX Runtime environment (ONNX Runtime allows
+-    /// only one).
+-    pub fn new() -> Result<Self> {
++    /// in a process share the host's ONNX Runtime environment (ONNX Runtime
++    /// allows only one).
++    pub fn new(host: Host) -> Result<Self> {
++        ort_environment().map_err(|e| Error::Backend {
++            graph: "<environment>".to_owned(),
++            message: e.to_string(),
++        })?;
+         Ok(Self {
+-            env: environment()?,
++            host,
+             sessions: BTreeMap::new(),
+         })
+     }
+@@ -133,12 +175,14 @@ impl OrtBackend {
+             .ok_or_else(|| Error::Input(format!("graph `{graph}` is not loaded")))?;
+         slot.session
+             .get_or_init(|| {
+-                builder(&self.env, graph, slot.options)
+-                    .and_then(|mut b| {
+-                        b.commit_from_file(&slot.path)
+-                            .map_err(|e| backend_error(graph, e))
+-                    })
+-                    .map(Mutex::new)
++                if slot.options.device != Device::Cpu {
++                    return Err(format!(
++                        "device {:?} is not available: kniv v8 runs on the CPU",
++                        slot.options.device
++                    ));
++                }
++                build_session(&slot.path, &self.host.alias, &self.host.config(slot.options))
++                    .map(|built| Mutex::new(built.session))
+                     .map_err(|e| e.to_string())
+             })
+             .as_ref()
+@@ -159,57 +203,6 @@ impl OrtBackend {
+     }
+ }
+ 
+-fn environment() -> Result<Environment> {
+-    static ENV: OnceLock<Result<Environment, String>> = OnceLock::new();
+-    ENV.get_or_init(|| {
+-        ort::environment::init()
+-            .with_name("kniv")
+-            .with_telemetry(false)
+-            .build()
+-            .map_err(|e| e.to_string())
+-    })
+-    .clone()
+-    .map_err(|message| Error::Backend {
+-        graph: "<environment>".to_owned(),
+-        message,
+-    })
+-}
+-
+-fn builder(env: &Environment, name: &str, options: LoadOptions) -> Result<SessionBuilder> {
+-    let err = |e: ort::Error<SessionBuilder>| backend_error(name, e);
+-    // ort's default device policy (MaxEfficiency) silently registers CoreML on
+-    // macOS. kniv picks devices explicitly, so CPU must mean CPU.
+-    let mut b = Session::builder(env)
+-        .map_err(|e| backend_error(name, e))?
+-        .with_auto_device(AutoDevicePolicy::PreferCPU)
+-        .map_err(err)?
+-        .with_no_environment_execution_providers()
+-        .map_err(err)?;
+-    if let Some(n) = options.threads {
+-        b = b.with_intra_threads(n).map_err(err)?;
+-    }
+-    // Sequential execution: graph nodes run one after another, as recorded.
+-    b = b.with_inter_threads(1).map_err(err)?;
+-    match options.device {
+-        Device::Cpu => {}
+-        #[cfg(feature = "webgpu")]
+-        Device::WebGpu => {
+-            let ep = ort::ep::WebGPU::default().build().error_on_failure();
+-            b = b.with_execution_providers([ep]).map_err(err)?;
+-        }
+-        #[allow(unreachable_patterns)]
+-        other => {
+-            return Err(Error::Input(format!(
+-                "device {other:?} needs the matching kniv-ort feature"
+-            )));
+-        }
+-    }
+-    if options.strict {
+-        b = b.with_disable_cpu_fallback().map_err(err)?;
+-    }
+-    Ok(b)
+-}
+-
+ impl Backend for OrtBackend {
+     fn run(&self, graph: &str, inputs: &NamedTensors) -> Result<NamedTensors> {
+         let mut session = self
+@@ -313,7 +306,7 @@ mod tests {
+     fn cpu_backend_starts_without_providers() {
+         // Guards the PreferCPU policy: building a CPU session must not need
+         // any accelerator (ort registers CoreML on macOS by default).
+-        let backend = OrtBackend::new().unwrap();
++        let backend = OrtBackend::new(Host::default()).unwrap();
+         assert_eq!(backend.graphs().count(), 0);
+     }
+ }

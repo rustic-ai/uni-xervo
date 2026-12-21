@@ -22,7 +22,7 @@
 //! | `voyageai` | `provider-voyageai` | Voyage AI |
 //! | `cohere` | `provider-cohere` | Cohere |
 //! | `azure_openai` | `provider-azure-openai` | Azure OpenAI |
-//! | `llamacpp` | `provider-llamacpp` | llama.cpp `llama-server` (embeddings, generation, rerank, document extraction) |
+//! | `llamacpp` | `provider-llamacpp` | llama.cpp `llama-server` (embeddings, multimodal embeddings, generation, rerank, document extraction) |
 
 #[cfg(feature = "provider-candle")]
 pub mod candle;

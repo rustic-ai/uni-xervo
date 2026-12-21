@@ -1,0 +1,12 @@
+uni-xervo
+Copyright 2024-2026 Dragonscale Team
+
+This product is licensed under the Apache License, Version 2.0.
+
+This product includes software from kniv (https://github.com/milliondreams/Kniv,
+commit 71f3c1e482a44c363bb55f21668ef8b951c8a64f; planned public home:
+dragonscale-ai/kniv), licensed under the Apache License, Version 2.0.
+Copyright 2026 Dragonscale.
+The vendored copy is in src/provider/local_onnx/nlp_v8/vendor/; its own
+NOTICE, as shipped, is src/provider/local_onnx/nlp_v8/vendor/NOTICE, and
+VENDORED.md beside it records the upstream commit and every file copied.

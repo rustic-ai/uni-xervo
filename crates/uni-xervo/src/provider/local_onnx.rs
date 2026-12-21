@@ -32,6 +32,7 @@ mod image;
 mod image_embed;
 mod nlp;
 mod nlp_v7;
+mod nlp_v8;
 mod ocr;
 mod presets;
 mod raw;
@@ -130,12 +131,14 @@ impl ModelProvider for LocalOnnxProvider {
                 Ok(Arc::new(embedder) as LoadedModelHandle)
             }
             ModelTask::Nlp => {
-                // Two generations of the kniv NLP family share this task.
+                // Three generations of the kniv NLP family share this task.
                 // The v1 cascade is one graph of 128 subwords; v7 is eight
                 // graphs over word-level windows, with coreference, typed
-                // entities and schema relations. They have no code in
-                // common beyond this dispatch.
+                // entities and schema relations; v8 runs on kniv's own
+                // runtime, vendored. They have no code in common beyond
+                // this dispatch.
                 let model: Arc<dyn NlpModel> = match nlp_v7::detect_generation(spec).await? {
+                    nlp_v7::Generation::V8 => nlp_v8::load_nlp_v8(spec).await?,
                     nlp_v7::Generation::V7 => nlp_v7::load_nlp_v7(spec).await?,
                     nlp_v7::Generation::V1 => nlp::load_nlp(spec).await?,
                 };

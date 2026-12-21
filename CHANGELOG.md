@@ -4,6 +4,159 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-20
+
+### Upgrading from 0.20
+
+`MultimodalBlock` has a new `Video(VideoInput)` variant and is now
+`#[non_exhaustive]`, so a `match` on it outside this crate needs a wildcard
+arm. Adding the next modality will then not break anyone. `VideoInput` is
+exported from `uni_xervo::traits` and the prelude.
+
+`ImageInput`, `AudioInput` and the new `VideoInput` are `#[non_exhaustive]`
+too, so a `match` on them outside this crate also needs a wildcard arm.
+Constructing their variants is unchanged.
+
+A `remote/llamacpp` `embed` call is now split into `ceil(n / 8)` HTTP
+requests (`max_batch_inputs`, default 8), sent one after another. A call
+that used to be one request is now several, each bounded by
+`request_timeout_secs`; the alias-level `timeout` covers all of them, so
+raise it if it was sized for one request.
+
+`remote/llamacpp` now tokenizes every `embed` input through `/tokenize`,
+not only those longer than `max_input_tokens - 2` characters: one extra
+request per input, under 2 ms each on build 13368.
+
+`remote/llamacpp` `generate` and `document_extract` share the embedding
+tasks' error classifier. An image sent to a server started without
+`--mmproj`, media the server cannot decode or download, and a context
+overflow are now non-retryable `InferenceError`s carrying the server's
+message, where they used to be retryable `Unavailable`.
+
+`remote/llamacpp` has one retry and circuit-breaker rule for every task: an
+error counts against the breaker exactly when it is retryable (`Timeout`,
+`Unavailable`, `RateLimited`). A refused or dropped connection is now a
+retryable `Unavailable` instead of a non-retryable `ApiError`; HTTP 408 is
+`Timeout`; every other 4xx (including 413) is a non-retryable error that no
+longer counts against the breaker.
+
+`AudioInput::Pcm` with `channels > 1` sent to `remote/gemini` is now averaged
+to mono before it is wrapped in WAV. Before, stereo samples were written as
+mono at twice the length, so callers that worked around it by mixing down
+themselves can stop.
+
+The kniv v8 additions to `NlpRequest`, `NlpResult` and
+`NlpCalibrationOverrides` are new optional fields; those types were already
+`#[non_exhaustive]`, so nothing outside the crate breaks. No catalog that
+built under 0.20 fails to build under 0.21, and no existing option changes
+meaning. One error message changed: a misplaced
+`embedding_dimensions` on a `remote/llamacpp` alias now names both
+`'embed', 'embed_multimodal'`.
+
+### Added
+
+- **kniv v8 support on `local/onnx`, through a vendored copy of the kniv
+  runtime, to be replaced by the kniv crate.** The
+  `dragonscale-ai/kniv-v8-{tiny,small,medium,large,xlarge-u,xlarge-d}-en`
+  releases, revisions `v8.0`, `v8.1`, `v8.1.1` and `main`, load as an
+  `NlpModel`. A release with `kniv.json` or `kniv_v8/__init__.py` is v8, or
+  set `"generation": "v8"`. The runtime is kniv's own, copied into
+  `provider/local_onnx/nlp_v8/vendor` by `scripts/vendor-kniv.sh` at a pinned
+  commit (see its `VENDORED.md` and `NOTICE`; Apache-2.0), on uni-xervo's
+  shared ONNX Runtime environment. v1 and v7 keep their own code paths.
+- v8 results fill every field a v7 result fills. kniv's full output (schema
+  1.0: open facts, verifier probabilities and verdicts, evidence, typed
+  values, warnings) is in the new `NlpResult::document`, as JSON, when a
+  request sets `NlpRequest::with_document(true)`; `with_reference_date`
+  resolves relative times in typed values.
+- `NlpCalibrationOverrides` gains the v8 settings `verifier`
+  (`NlpVerifierOverride`), `drop_proforms`, `span_boost`, `trim_articles` and
+  `open_facts`. v1 and v7 reject them with a `Config` error.
+  `NlpVerifierOverride::Patch` holds an `NlpVerifierPatch`, which is
+  `#[non_exhaustive]` and built with `NlpVerifierPatch::default().with_*`
+  (`with_threshold`, `with_floor`, `with_veto`, `with_open_threshold`) and
+  `NlpVerifierOverride::patch`, so kniv's further verifier settings can be
+  added later without a break.
+- New `local/onnx` NLP options for v8: `batch_windows`, `verify_files`,
+  `max_concurrent` (requests at once per loaded model, default the CPU count
+  capped at 4) and `label_cache_entries`. `variant` defaults to
+  `"q8e,int8,fp16"` for v8. v8 runs on the CPU only; `execution_providers`
+  naming anything else is a `Config` error.
+- Goldens for `kniv-v8-tiny-en` `v8.1.1` at `q8e` and `fp32`, from the
+  upstream `kniv` CLI (`scripts/gen-kniv-v8-goldens.py`), and the
+  `nlp-kniv-v8*` acceptance suites.
+- **Multimodal embedding on `remote/llamacpp`.** `embed_multimodal` embeds
+  text, image, audio and video blocks through a `llama-server` with typed
+  content input on `/v1/embeddings`, for EmbeddingGemma 2 served with
+  `--mmproj`. One `{"content": [parts]}` element per input, one vector each.
+  - Options: `embedding_dimensions` (required), `output_dimensions`,
+    `modalities` (default `["text", "image", "audio"]`) and
+    `max_batch_inputs`.
+  - Every block is checked against `modalities` before anything is sent
+    (`CapabilityMismatch` naming the alias), as are empty inputs and audio
+    MIME types other than WAV, MP3 and FLAC (`Config`).
+  - Overlong requests, media sent to a server without `--mmproj`, media
+    bytes the server cannot decode, and media URLs it cannot download are
+    non-retryable `InferenceError`s and do not trip the circuit breaker.
+    llama-server reports the media cases as a plain HTTP 500, so they are
+    recognised by message.
+  - Video works on `llama-server` build 13368 (tested with an H.264 MP4) but
+    stays out of the default `modalities`, because a clip expands into
+    hundreds of tokens; add `"video"` to opt in.
+  - Audio MIME types `audio/vnd.wave`, `audio/x-mp3` and `audio/mpeg3` map
+    to WAV and MP3 as well. Media is base64-encoded chunk by chunk, after
+    every input has been checked.
+- **Matryoshka sizes and batching on `remote/llamacpp` `embed`.**
+  `output_dimensions` cuts vectors to a shorter prefix and normalizes them
+  again; `dimensions()` reports the cut width. `max_batch_inputs` (default
+  8) splits a large call into chunks sent one at a time, in order, each
+  through the circuit breaker on its own, so that each request finishes
+  inside `request_timeout_secs`. The server limits each input to
+  `min(--ubatch-size, --ctx-size / --parallel)` tokens, not the request:
+  256 inputs totalling 453k tokens went through one request on
+  `-c 2048 -ub 2048 --parallel 1`. Size it so that inputs per batch ×
+  longest input ÷ server tokens per second stays under
+  `request_timeout_secs` (on a 4-thread CPU, 8 inputs of about 2,000 tokens
+  took 52 s against the default 60 s). An error from a chunk names the
+  inputs it covered, and a wrong vector width names the caller's index.
+  Both apply to `embed_multimodal` too.
+- **`MultimodalBlock::Video` and `VideoInput`** (bytes or URL), with
+  `MultimodalBlock::modality()`. `remote/gemini` sends video as `inline_data`
+  or `file_data`; `remote/cohere` rejects it, as it does audio.
+- A live test, `test_llamacpp_remote_multimodal_embedding`, gated on
+  `LLAMACPP_MM_BASE_URL`: text parity between `embed` and `embed_multimodal`
+  (cosine at least 0.9999), cross-modal ranking, audio, video, Matryoshka
+  sizes and an overlong input, plus a no-`--mmproj` rejection check when
+  `LLAMACPP_MM_TEXT_ONLY_BASE_URL` is set.
+
+### Changed
+
+- The `sha2` dev-dependency moves to 0.11, the version the vendored runtime
+  uses. `provider-onnx` and `provider-onnx-dynamic` now pull in `half`,
+  `schemars`, `sha1` and `sha2`.
+- kniv v8: `ModelInfo` gains `revision()` and `precision()`, with default
+  bodies returning `None`, so no implementation breaks. v8 reports the commit
+  its release was loaded from and its precision chain.
+- kniv v8: a request's schema is sent only where it is read. Relations go to
+  kniv only when facts are asked for (`FACTS`, `with_document(true)` or the
+  `open_facts` override), entity types only when entities are (`ENTITIES`,
+  which `FACTS` implies, the document or `open_facts`), so a request for
+  linguistic layers runs no relation graph. Requested output is unchanged.
+- kniv v8: a `reference_date` that is not an ISO date (`YYYY-MM-DD`) is
+  refused before inference, whether or not the document is asked for.
+- kniv v8: `inter_op_num_threads` on a v8 alias logs a warning (v8 always
+  runs one inter-op thread), as does `verify_files` on a v8.0 release, which
+  has no `kniv.json` to hold hashes and is not verified.
+- kniv detection: an option only v1 or v7 reads (`onnx_path`,
+  `label_maps_path`, `max_seq_len`, `calibration_path`, `label_bank_path`)
+  skips a repo's v8 probe, so v1 and v7 Hub loads make no extra listing
+  request. A listing that neither the Hub nor the cache answers is now an
+  error instead of a silent fallback to v7 or v1.
+- The v8 goldens test fails when the default release's goldens are missing,
+  counts facts as a multiset, and allows no differing decision on
+  darwin-arm64 with the bundled ONNX Runtime (where they were recorded) and
+  0.5% (at least one) elsewhere, down from 3%.
+
 ### Fixed
 
 - `ModelRuntime::verify` and `verify_all` now return a future that is `Send`
@@ -13,6 +166,89 @@ All notable changes to this project are documented in this file.
   "implementation of `FnOnce` is not general enough" (#73). New compile-time
   tests check every public async method of `ModelRuntime` and of the PDF
   extractor.
+- **`remote/llamacpp` context overflow opened the circuit breaker.**
+  llama-server build 13368 reports an input longer than one slot's context
+  (`--ctx-size` divided by `--parallel`) as HTTP 400
+  `exceed_context_size_error` "input (N tokens) is larger than the max
+  context size (M tokens)". It was not recognised, so it became an
+  `ApiError` that counted against the breaker, and after five such calls
+  valid requests got `Unavailable`. It is now a non-retryable
+  `InferenceError` naming `max_input_tokens`, `--ubatch-size`, `--ctx-size`
+  and `--parallel`, and the older message is still recognised.
+- **`remote/llamacpp` errors kept off the breaker inconsistently.** Only
+  `InferenceError` was kept off the circuit breaker, so a 400
+  `invalid_request_error` (a private or unresolvable media host, an unknown
+  content part type) or a 401 counted against it. One shared helper now
+  applies the same rule to `embed`, `embed_multimodal`, `rerank`,
+  `generate` and `document_extract`: only retryable errors count.
+- **`remote/llamacpp` "Failed to download image" lost its message.** A media
+  URL that answers 404 (image or video) is an HTTP 500 that became a
+  message-less, retryable `Unavailable`. It is now a non-retryable
+  `InferenceError` with the server's message.
+- **`remote/llamacpp` connection errors.** A refused connection was a
+  non-retryable `ApiError`; it is now a retryable `Unavailable` that counts
+  against the breaker, as a down server should. Timeouts stay `Timeout`.
+- **`remote/llamacpp` HTTP 413** names `max_batch_inputs` and the body-size
+  limit of a proxy in front of llama-server.
+- **`remote/llamacpp` `embed` skipped `/tokenize` for short texts.** A text of
+  at most `max_input_tokens - 2` characters was assumed to fit, which is
+  false under SentencePiece byte fallback (Gemma turns 10 Egyptian
+  hieroglyphs into 42 tokens), so it was rejected instead of truncated and
+  the error blamed `max_input_tokens`. Every text is now tokenized.
+- **`remote/llamacpp` `embed` truncation assumed a trailing special token.**
+  It always moved the last id to the end of the truncated sequence. The
+  trailing special tokens are now found by comparing `/tokenize` with and
+  without `add_special`, so a model that adds only a leading token keeps
+  its leading ids alone.
+- **Stereo PCM sent to Gemini.** The WAV encoder, now shared by
+  `remote/gemini` and `remote/llamacpp`, averages interleaved channels to
+  mono instead of writing them as mono samples at the wrong length.
+- **kniv v8 `max_concurrent` leak on cancellation.** A request's concurrency
+  permit was held by the async caller, so a request cancelled by a timeout
+  (which is retried) or by a failed sibling freed its slot while its work
+  ran on. The permit now moves into the blocking task, and a dropped request
+  stops at its next graph call through a forwarding backend that checks a
+  cancellation flag. The forwarding is exact: the goldens still match with
+  0 differences.
+- **kniv v8 offline loading.** A cached v8 release could not load without
+  the Hub, and a failed listing fell back to the v7 or v1 rules. Following
+  upstream kniv's cache layout, a complete download now records
+  `refs/<revision>` and `kniv-complete/<commit>/<chain>`; `HF_HUB_OFFLINE`
+  is honoured; a commit with a complete marker skips the listing; a transient
+  listing failure (connection, timeout, 5xx, 429) falls back to the cache,
+  while 401, 403 and 404 stay errors; and a partial cached snapshot fails
+  naming the missing files. Listing failures are logged at `warn`.
+- **The v7 loader refuses kniv v8 releases.** A v8.0 release ships a
+  v7-shaped `onnx/onnx_meta.json` and every v7 graph name; with
+  `"generation": "v7"` it is now a `Config` error instead of a v7 load.
+- **The packaged crate carries its LICENSE**, copied into
+  `crates/uni-xervo/`. `NOTICE` points at kniv's actual repository,
+  `milliondreams/Kniv` at commit `71f3c1e`.
+
+### Documentation
+
+- `remote/llamacpp` reference: `embed_multimodal`, the new options,
+  EmbeddingGemma 2 server setup and example aliases. The multimodal traits
+  guide, the Gemini and Cohere references, `TESTING.md` and
+  `docs/TEST_MATRIX.md` (EmbeddingGemma 2, with a macOS run recorded) are updated.
+- The design is in `docs/proposals/llamacpp-multimodal-embedding.md`.
+- `remote/llamacpp` batching docs (module docs, option schema, reference page
+  and RFC) no longer claim the server's context is shared by every input in
+  a request; they give the per-input limit `min(--ubatch-size,
+  --ctx-size / --parallel)`, the `max_batch_inputs` sizing rule against
+  `request_timeout_secs`, and the measurements behind it. The EmbeddingGemma
+  2 server commands name the real `unsloth` files and were run on build
+  13368. The RFC's open decisions are marked resolved.
+- The kniv v8 design is in `docs/proposals/kniv-v8-support.md`; the NLP guide
+  and the `local/onnx` reference cover v8.
+- kniv v8 docs: the NLP guide no longer lists `offset` and `rel_top` as
+  per-request overrides (they are not); `verify_files` is documented as v8.1
+  and later; the reference covers offline loading. The v8 goldens were
+  recorded with ONNX Runtime 1.31 (`ort` 2.0.0-rc.15, bundled by
+  `provider-onnx`); with `provider-onnx-dynamic` on an older ONNX Runtime, v8
+  is untested. The RFC records the accepted deviations: no `api-31` bump,
+  projection from per-window output, the vendor check run by hand rather than
+  in CI, and the offline design.
 
 ## [0.20.0] - 2026-11-19
 

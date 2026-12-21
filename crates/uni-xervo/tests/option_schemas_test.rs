@@ -490,6 +490,33 @@ fn schema_and_runtime_agree_on_cross_key_rules() {
         json!({ "base_url": url, "max_input_tokens": 2, "embedding_dimensions": 384 }),
     );
 
+    // llama.cpp embed_multimodal needs only the endpoint and the width.
+    c.accepts(
+        "remote/llamacpp",
+        "embed_multimodal",
+        json!({ "base_url": url, "embedding_dimensions": 768 }),
+    );
+    c.rejects(
+        "remote/llamacpp",
+        "embed_multimodal",
+        json!({ "base_url": url }),
+    );
+    c.accepts(
+        "remote/llamacpp",
+        "embed_multimodal",
+        json!({ "base_url": url, "embedding_dimensions": 768, "modalities": ["text", "video"] }),
+    );
+    c.rejects(
+        "remote/llamacpp",
+        "embed_multimodal",
+        json!({ "base_url": url, "embedding_dimensions": 768, "modalities": [] }),
+    );
+    c.rejects(
+        "remote/llamacpp",
+        "embed_multimodal",
+        json!({ "base_url": url, "embedding_dimensions": 768, "modalities": ["text", "text"] }),
+    );
+
     // URLs: an absolute http(s) URL, leading whitespace tolerated.
     c.accepts(
         "remote/openai",
@@ -569,6 +596,35 @@ fn schema_and_runtime_agree_on_cross_key_rules() {
         json!({ "generation": "v1", "label_bank_path": "b" }),
     );
     c.rejects("local/onnx", "nlp", json!({ "generation": "v9" }));
+    // kniv v8: its own keys, never with v1 keys or v7 file keys.
+    c.accepts(
+        "local/onnx",
+        "nlp",
+        json!({ "generation": "v8", "variant": "fp32", "max_concurrent": 2, "batch_windows": true }),
+    );
+    c.accepts("local/onnx", "nlp", json!({ "label_cache_entries": 16 }));
+    c.rejects(
+        "local/onnx",
+        "nlp",
+        json!({ "generation": "v8", "calibration_path": "c" }),
+    );
+    c.rejects(
+        "local/onnx",
+        "nlp",
+        json!({ "generation": "v8", "max_seq_len": 64 }),
+    );
+    c.rejects(
+        "local/onnx",
+        "nlp",
+        json!({ "generation": "v7", "verify_files": true }),
+    );
+    c.rejects(
+        "local/onnx",
+        "nlp",
+        json!({ "max_concurrent": 2, "onnx_path": "a" }),
+    );
+    c.rejects("local/onnx", "nlp", json!({ "max_concurrent": 0 }));
+    c.rejects("local/onnx", "nlp", json!({ "batch_windows": "yes" }));
 
     // Third-party providers: anything goes for options, objects or not.
     c.accepts("acme/custom", "embed", json!({ "whatever": [1, 2, 3] }));

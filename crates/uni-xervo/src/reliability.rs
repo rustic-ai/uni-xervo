@@ -229,6 +229,14 @@ impl crate::traits::ModelInfo for InstrumentedEmbeddingModel {
     fn active_execution_providers(&self) -> Vec<String> {
         self.inner.active_execution_providers()
     }
+
+    fn revision(&self) -> Option<String> {
+        self.inner.revision()
+    }
+
+    fn precision(&self) -> Option<String> {
+        self.inner.precision()
+    }
 }
 
 /// Wrapper around a [`GeneratorModel`] that adds timeout, retry, and metrics.
@@ -318,6 +326,14 @@ impl crate::traits::ModelInfo for InstrumentedGeneratorModel {
     }
     fn active_execution_providers(&self) -> Vec<String> {
         self.inner.active_execution_providers()
+    }
+
+    fn revision(&self) -> Option<String> {
+        self.inner.revision()
+    }
+
+    fn precision(&self) -> Option<String> {
+        self.inner.precision()
     }
 }
 
@@ -445,6 +461,14 @@ impl crate::traits::ModelInfo for InstrumentedRawTensorModel {
     }
     fn active_execution_providers(&self) -> Vec<String> {
         self.inner.active_execution_providers()
+    }
+
+    fn revision(&self) -> Option<String> {
+        self.inner.revision()
+    }
+
+    fn precision(&self) -> Option<String> {
+        self.inner.precision()
     }
 }
 
@@ -618,6 +642,14 @@ impl crate::traits::ModelInfo for InstrumentedRerankerModel {
     fn active_execution_providers(&self) -> Vec<String> {
         self.inner.active_execution_providers()
     }
+
+    fn revision(&self) -> Option<String> {
+        self.inner.revision()
+    }
+
+    fn precision(&self) -> Option<String> {
+        self.inner.precision()
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -748,6 +780,14 @@ impl crate::traits::ModelInfo for InstrumentedImageEmbeddingModel {
     fn active_execution_providers(&self) -> Vec<String> {
         self.inner.active_execution_providers()
     }
+
+    fn revision(&self) -> Option<String> {
+        self.inner.revision()
+    }
+
+    fn precision(&self) -> Option<String> {
+        self.inner.precision()
+    }
 }
 
 /// Wrapper around an [`AudioEmbeddingModel`](crate::traits::AudioEmbeddingModel)
@@ -792,6 +832,14 @@ impl crate::traits::ModelInfo for InstrumentedAudioEmbeddingModel {
     }
     fn active_execution_providers(&self) -> Vec<String> {
         self.inner.active_execution_providers()
+    }
+
+    fn revision(&self) -> Option<String> {
+        self.inner.revision()
+    }
+
+    fn precision(&self) -> Option<String> {
+        self.inner.precision()
     }
 }
 
@@ -842,6 +890,14 @@ impl crate::traits::ModelInfo for InstrumentedMultimodalEmbeddingModel {
     fn active_execution_providers(&self) -> Vec<String> {
         self.inner.active_execution_providers()
     }
+
+    fn revision(&self) -> Option<String> {
+        self.inner.revision()
+    }
+
+    fn precision(&self) -> Option<String> {
+        self.inner.precision()
+    }
 }
 
 /// Wrapper around a [`SparseEmbeddingModel`](crate::traits::SparseEmbeddingModel)
@@ -884,6 +940,14 @@ impl crate::traits::ModelInfo for InstrumentedSparseEmbeddingModel {
     fn active_execution_providers(&self) -> Vec<String> {
         self.inner.active_execution_providers()
     }
+
+    fn revision(&self) -> Option<String> {
+        self.inner.revision()
+    }
+
+    fn precision(&self) -> Option<String> {
+        self.inner.precision()
+    }
 }
 
 /// Wrapper around a [`MultiVectorEmbeddingModel`](crate::traits::MultiVectorEmbeddingModel)
@@ -925,6 +989,14 @@ impl crate::traits::ModelInfo for InstrumentedMultiVectorEmbeddingModel {
     }
     fn active_execution_providers(&self) -> Vec<String> {
         self.inner.active_execution_providers()
+    }
+
+    fn revision(&self) -> Option<String> {
+        self.inner.revision()
+    }
+
+    fn precision(&self) -> Option<String> {
+        self.inner.precision()
     }
 }
 
@@ -971,6 +1043,14 @@ impl crate::traits::ModelInfo for InstrumentedHybridEmbeddingModel {
     }
     fn active_execution_providers(&self) -> Vec<String> {
         self.inner.active_execution_providers()
+    }
+
+    fn revision(&self) -> Option<String> {
+        self.inner.revision()
+    }
+
+    fn precision(&self) -> Option<String> {
+        self.inner.precision()
     }
 }
 
@@ -1020,6 +1100,14 @@ impl crate::traits::ModelInfo for InstrumentedNlpModel {
     fn active_execution_providers(&self) -> Vec<String> {
         self.inner.active_execution_providers()
     }
+
+    fn revision(&self) -> Option<String> {
+        self.inner.revision()
+    }
+
+    fn precision(&self) -> Option<String> {
+        self.inner.precision()
+    }
 }
 
 /// Wrapper around a [`DocumentExtractionModel`](crate::traits::DocumentExtractionModel)
@@ -1061,6 +1149,14 @@ impl crate::traits::ModelInfo for InstrumentedDocumentExtractionModel {
     }
     fn active_execution_providers(&self) -> Vec<String> {
         self.inner.active_execution_providers()
+    }
+
+    fn revision(&self) -> Option<String> {
+        self.inner.revision()
+    }
+
+    fn precision(&self) -> Option<String> {
+        self.inner.precision()
     }
 }
 
@@ -1111,6 +1207,14 @@ impl crate::traits::ModelInfo for InstrumentedTranscriptionModel {
     fn active_execution_providers(&self) -> Vec<String> {
         self.inner.active_execution_providers()
     }
+
+    fn revision(&self) -> Option<String> {
+        self.inner.revision()
+    }
+
+    fn precision(&self) -> Option<String> {
+        self.inner.precision()
+    }
 }
 
 /// Wrapper around an [`OcrModel`](crate::traits::OcrModel) adding timeout / retry / metrics.
@@ -1150,6 +1254,14 @@ impl crate::traits::ModelInfo for InstrumentedOcrModel {
     }
     fn active_execution_providers(&self) -> Vec<String> {
         self.inner.active_execution_providers()
+    }
+
+    fn revision(&self) -> Option<String> {
+        self.inner.revision()
+    }
+
+    fn precision(&self) -> Option<String> {
+        self.inner.precision()
     }
 }
 
@@ -1298,6 +1410,14 @@ mod tests {
         fn model_id(&self) -> &str {
             "mock/labelmaps"
         }
+
+        fn revision(&self) -> Option<String> {
+            Some("0123456789abcdef0123456789abcdef01234567".to_string())
+        }
+
+        fn precision(&self) -> Option<String> {
+            Some("q8e,int8,fp16".to_string())
+        }
     }
 
     /// The instrumentation wrapper forwards `label_maps()` to the inner model
@@ -1323,6 +1443,11 @@ mod tests {
         assert_eq!(maps.cls, ["statement", "question"]);
         assert_eq!(wrapped.model_id(), "mock/labelmaps");
         assert_eq!(wrapped.supported_tasks(), crate::traits::NlpTasks::CLS);
+        assert_eq!(
+            wrapped.revision().as_deref(),
+            Some("0123456789abcdef0123456789abcdef01234567")
+        );
+        assert_eq!(wrapped.precision().as_deref(), Some("q8e,int8,fp16"));
     }
 
     /// A model without label maps reports `None` through the wrapper, confirming
@@ -1338,5 +1463,7 @@ mod tests {
             retry: None,
         };
         assert!(wrapped.label_maps().is_none());
+        assert_eq!(wrapped.revision(), None, "the trait default");
+        assert_eq!(wrapped.precision(), None, "the trait default");
     }
 }

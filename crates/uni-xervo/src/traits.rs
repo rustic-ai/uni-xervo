@@ -28,14 +28,14 @@ pub use docs::{
 pub use hybrid::{HeadSet, HybridEmbedResult, HybridEmbeddingModel};
 pub use multimodal::{
     AudioEmbeddingModel, AudioInput, ImageEmbeddingModel, Modality, MultimodalBlock,
-    MultimodalEmbeddingModel, MultimodalInput,
+    MultimodalEmbeddingModel, MultimodalInput, VideoInput,
 };
 pub use multivector::{MultiVectorEmbedResult, MultiVectorEmbeddingModel};
 pub use nlp::{
     DepLink, ExtractionSchema, FactModality, FactPolarity, LabelSpec, NerEntity, NlpCalibration,
     NlpCalibrationOverrides, NlpEntity, NlpFact, NlpLabelMaps, NlpModel, NlpRequest, NlpResult,
-    NlpSentence, NlpTasks, NlpToken, NlpWindow, SpeechAct, SrlFrame, SrlRole, Turn, WindowFrame,
-    WindowSentence, WordAnalysis, WordSpan,
+    NlpSentence, NlpTasks, NlpToken, NlpVerifierOverride, NlpVerifierPatch, NlpWindow, SpeechAct,
+    SrlFrame, SrlRole, Turn, WindowFrame, WindowSentence, WordAnalysis, WordSpan,
 };
 pub use sparse::{SparseEmbedResult, SparseEmbeddingModel, SparseVector};
 
@@ -170,6 +170,23 @@ pub trait ModelInfo: Send + Sync {
     fn active_execution_providers(&self) -> Vec<String> {
         Vec::new()
     }
+
+    /// The commit the model's revision resolved to, when the model knows it.
+    ///
+    /// `None` by default. kniv v8 on `local/onnx` reports the Hugging Face
+    /// commit its files were loaded from (`None` for a local directory).
+    fn revision(&self) -> Option<String> {
+        None
+    }
+
+    /// The precision the model was loaded at, when the model reports one.
+    ///
+    /// `None` by default. kniv v8 on `local/onnx` reports its precision chain,
+    /// such as `"q8e,int8,fp16"`: per graph, the first precision the release
+    /// publishes.
+    fn precision(&self) -> Option<String> {
+        None
+    }
 }
 
 /// A model that produces dense vector embeddings from text.
@@ -232,7 +249,11 @@ pub enum MessageRole {
 }
 
 /// Image data that can be passed as part of a [`ContentBlock`].
+///
+/// `#[non_exhaustive]`: a `match` on it outside this crate needs a wildcard
+/// arm, so a new input shape is not a breaking change.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub enum ImageInput {
     /// Raw image bytes with a MIME type (e.g. `"image/png"`).
     Bytes { data: Vec<u8>, media_type: String },

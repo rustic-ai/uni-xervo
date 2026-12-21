@@ -256,6 +256,8 @@ fn reason(status: u16) -> &'static str {
         401 => "Unauthorized",
         403 => "Forbidden",
         404 => "Not Found",
+        408 => "Request Timeout",
+        413 => "Payload Too Large",
         429 => "Too Many Requests",
         500 => "Internal Server Error",
         503 => "Service Unavailable",
@@ -281,13 +283,21 @@ pub fn char_token(i: usize) -> u32 {
 }
 
 /// `/tokenize` handler returning `[CLS, one id per char, SEP]`, so the token
-/// count is `chars + 2` and boundary tests are deterministic.
+/// count is `chars + 2` and boundary tests are deterministic. With
+/// `"add_special": false` it returns the content ids alone, as llama-server
+/// does.
 pub fn tokenize_by_chars() -> Handler {
     Box::new(|req: &Value| {
         let content = req["content"].as_str().unwrap_or("");
-        let mut tokens = vec![CLS];
+        let add_special = req["add_special"].as_bool().unwrap_or(false);
+        let mut tokens = Vec::new();
+        if add_special {
+            tokens.push(CLS);
+        }
         tokens.extend((0..content.chars().count()).map(char_token));
-        tokens.push(SEP);
+        if add_special {
+            tokens.push(SEP);
+        }
         RouteResponse::Json {
             status: 200,
             body: json!({ "tokens": tokens }),
@@ -413,9 +423,31 @@ pub fn llama_error(code: u16, message: &str, err_type: &str) -> Value {
     json!({ "error": { "code": code, "message": message, "type": err_type } })
 }
 
+// Error bodies recorded verbatim from llama-server build 13368 (Homebrew,
+// macOS arm64) serving EmbeddingGemma 2 Q8_0. Use them with `RouteResponse::Raw`
+// so the bytes on the wire are exactly what the server sent.
+
+/// An input longer than `--ubatch-size` (2048 here).
+pub const TOO_LARGE_BODY: &str = r#"{"error":{"code":500,"message":"input (3002 tokens) is too large to process. increase the physical batch size (current batch size: 2048)","type":"server_error"}}"#;
+/// An input longer than one slot's context (`-c 1024 --parallel 2` → 512).
+pub const EXCEED_CONTEXT_BODY: &str = r#"{"error":{"code":400,"message":"input (1702 tokens) is larger than the max context size (512 tokens). skipping","type":"exceed_context_size_error","n_prompt_tokens":1702,"n_ctx":512}}"#;
+/// An image part sent to a server without `--mmproj`.
+pub const NO_MMPROJ_BODY: &str = r#"{"error":{"code":500,"message":"image input is not supported - hint: if this is unexpected, you may need to provide the mmproj","type":"server_error"}}"#;
+/// Media bytes the server cannot decode.
+pub const MEDIA_UNDECODABLE_BODY: &str = r#"{"error":{"code":500,"message":"Failed to load image or audio file","type":"server_error"}}"#;
+/// An image or video URL that answers 404.
+pub const MEDIA_DOWNLOAD_FAILED_BODY: &str =
+    r#"{"error":{"code":500,"message":"Failed to download image","type":"server_error"}}"#;
+/// An image URL on a private address.
+pub const PRIVATE_HOST_BODY: &str = r#"{"error":{"code":400,"message":"host is not a public address: 127.0.0.1","type":"invalid_request_error"}}"#;
+/// A content part of an unknown type.
+pub const UNSUPPORTED_PART_BODY: &str = r#"{"error":{"code":400,"message":"unsupported content[].type","type":"invalid_request_error"}}"#;
+
+/// Legacy (pre-13368) "too large" message without the token counts.
 pub const TOO_LARGE_MESSAGE: &str =
     "input is too large to process. increase the physical batch size";
 pub const NOT_SUPPORTED_MESSAGE: &str =
     "This server does not support reranking. Start it with `--reranking`";
-pub const EXCEED_CONTEXT_MESSAGE: &str =
+/// Legacy context-overflow message; current builds send [`EXCEED_CONTEXT_BODY`].
+pub const LEGACY_EXCEED_CONTEXT_MESSAGE: &str =
     "prompt exceeds the available context size. increase context size";

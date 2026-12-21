@@ -53,14 +53,17 @@ Authoritative Uni-Xervo option schema:
 
 Gemini Embedding 2 accepts `content.parts: [text | inline_data | file_data]`
 via `batchEmbedContents`. Uni-Xervo converts every `MultimodalBlock`
-variant (`Text`, `Image`, `Audio`), including each variant's input forms:
+variant (`Text`, `Image`, `Audio`, `Video`), including each variant's input forms:
 
 - `Text` → `{ "text": "..." }`
 - `Image(Url)` → `{ "file_data": { "file_uri": "..." } }`
 - `Image(Bytes { data, media_type })` → `{ "inline_data": { "mime_type": ..., "data": "<base64>" } }`
 - `Audio(Bytes { data, media_type })` → `{ "inline_data": { ... } }`
-- `Audio(Pcm { sample_rate, samples, .. })` → encoded to 16-bit mono WAV
-  in memory, then sent as `inline_data` with `mime_type: "audio/wav"`.
+- `Audio(Pcm { sample_rate, channels, samples })` → encoded to 16-bit mono
+  WAV in memory (multi-channel samples are averaged), then sent as
+  `inline_data` with `mime_type: "audio/wav"`.
+- `Video(Url)` → `{ "file_data": { "file_uri": "..." } }`
+- `Video(Bytes { data, media_type })` → `{ "inline_data": { ... } }`
 
 ```json
 {

@@ -1,0 +1,9 @@
+{
+  "generator": "scripts/gen-kniv-v8-goldens.py",
+  "intra_op_threads": 1,
+  "kniv_cli": "kniv 0.1.0",
+  "platform": "darwin-arm64",
+  "repo": "dragonscale-ai/kniv-v8-tiny-en",
+  "revision": "v8.1.1",
+  "variant": "fp32"
+}

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/rustic-ai/uni-xervo/main/crates/uni-xervo/schemas/provider-options/llamacpp.schema.json",
   "title": "llama.cpp Server Provider Options",
-  "description": "Options for the remote/llamacpp provider, which targets a llama.cpp `llama-server`. `base_url` is required for every task. The embed task additionally requires `max_input_tokens` and `embedding_dimensions` and runs a tokenizer-aware truncation pre-pass (via the server's native /tokenize endpoint), because llama-server never truncates embedding input. The document_extract task takes one optional key, `style`, naming the output dialect of the loaded document VLM. The generate and rerank tasks take no options of their own: whether generate accepts images depends on the server being started with --mmproj, and rerank needs the server started with --reranking. Both are properties of the server process, not of the alias.",
+  "description": "Options for the remote/llamacpp provider, which targets a llama.cpp `llama-server`. `base_url` is required for every task. The embed task additionally requires `max_input_tokens` and `embedding_dimensions` and runs a tokenizer-aware truncation pre-pass (via the server's native /tokenize endpoint), because llama-server never truncates embedding input. The embed_multimodal task requires `embedding_dimensions` and embeds text, image, audio and video blocks through typed content parts; `modalities` says what the server accepts. Both embed tasks take `output_dimensions` (Matryoshka size) and `max_batch_inputs`. The document_extract task takes one optional key, `style`, naming the output dialect of the loaded document VLM. The generate and rerank tasks take no options of their own: whether generate accepts images depends on the server being started with --mmproj, and rerank needs the server started with --reranking. Both are properties of the server process, not of the alias.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -22,12 +22,43 @@
     "max_input_tokens": {
       "type": "integer",
       "minimum": 3,
-      "description": "Embed task only. Total token budget per input INCLUDING the model's special tokens (512 for BGE / BERT models). Inputs that would exceed it are truncated client-side to the first max_input_tokens-1 ids plus the trailing special token. Must not exceed the server's --ubatch-size or --ctx-size."
+      "description": "Embed task only. Total token budget per input INCLUDING the model's special tokens (512 for BGE / BERT models). Every input is tokenized through /tokenize; one that would exceed the budget is truncated client-side to its leading ids plus the model's trailing special tokens, max_input_tokens in all. Must not exceed the server's --ubatch-size, nor --ctx-size divided by --parallel (each slot gets an equal share of the context)."
     },
     "embedding_dimensions": {
       "type": "integer",
       "minimum": 1,
-      "description": "Embed task only. Expected embedding vector width (384 for bge-small-en-v1.5). Responses with a different width are rejected."
+      "description": "Embed and embed_multimodal tasks. Vector width the server returns (384 for bge-small-en-v1.5, 768 for EmbeddingGemma 2). Responses with a different width are rejected."
+    },
+    "output_dimensions": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Embed and embed_multimodal tasks. Matryoshka size: every vector is cut to its first output_dimensions values and L2-normalized again, and the model reports this width. Must not exceed embedding_dimensions. Use it only with a model trained for it, such as EmbeddingGemma 2 (512, 256 or 128)."
+    },
+    "max_batch_inputs": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 8,
+      "description": "Embed and embed_multimodal tasks. Most inputs sent in one HTTP request; larger batches are split and the chunks sent one at a time, in order. The server limits each input, not the request, so this exists to keep each request inside request_timeout_secs: size it so that max_batch_inputs x longest input (tokens) / server tokens per second < request_timeout_secs. On a 4-thread CPU, 8 inputs of about 2,000 tokens took 52 s against the default 60 s."
+    },
+    "modalities": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "text",
+          "image",
+          "audio",
+          "video"
+        ]
+      },
+      "minItems": 1,
+      "uniqueItems": true,
+      "default": [
+        "text",
+        "image",
+        "audio"
+      ],
+      "description": "Embed_multimodal task only. What this llama-server accepts, which depends on how it was started (image, audio and video need --mmproj). Blocks of any other modality are rejected before a request is sent. Video works on llama-server build 13368 but is opt-in: it is left out of the default because a clip expands into hundreds of tokens, so the server has to be sized for it."
     },
     "style": {
       "type": "string",
@@ -47,7 +78,7 @@
       "type": "integer",
       "minimum": 1,
       "default": 60,
-      "description": "Per-HTTP-request timeout for the /tokenize, /v1/embeddings, /v1/chat/completions and /v1/rerank calls. Document extraction sends one request per page, so this bounds a page rather than the document. The alias-level `timeout` still bounds the whole call."
+      "description": "Per-HTTP-request timeout for the /tokenize, /v1/embeddings, /v1/chat/completions and /v1/rerank calls. Embedding calls send one request per chunk of max_batch_inputs and document extraction one per page, so this bounds a chunk or a page rather than the whole call. The alias-level `timeout` wraps the whole multi-chunk call and must allow for every chunk."
     }
   },
   "$defs": {
@@ -72,6 +103,12 @@
         },
         "embedding_dimensions": {
           "$ref": "#/properties/embedding_dimensions"
+        },
+        "output_dimensions": {
+          "$ref": "#/properties/output_dimensions"
+        },
+        "max_batch_inputs": {
+          "$ref": "#/properties/max_batch_inputs"
         }
       },
       "required": [
@@ -135,6 +172,37 @@
       },
       "required": [
         "base_url"
+      ]
+    },
+    "embed_multimodal": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "base_url": {
+          "$ref": "#/properties/base_url"
+        },
+        "api_key_env": {
+          "$ref": "#/properties/api_key_env"
+        },
+        "request_timeout_secs": {
+          "$ref": "#/properties/request_timeout_secs"
+        },
+        "embedding_dimensions": {
+          "$ref": "#/properties/embedding_dimensions"
+        },
+        "output_dimensions": {
+          "$ref": "#/properties/output_dimensions"
+        },
+        "modalities": {
+          "$ref": "#/properties/modalities"
+        },
+        "max_batch_inputs": {
+          "$ref": "#/properties/max_batch_inputs"
+        }
+      },
+      "required": [
+        "base_url",
+        "embedding_dimensions"
       ]
     }
   }

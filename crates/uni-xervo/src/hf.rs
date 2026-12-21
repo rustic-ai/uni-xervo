@@ -82,9 +82,33 @@ impl HfModelRepo {
     /// Fails only if the client itself cannot be built; nothing is contacted
     /// until a file is requested.
     pub(crate) fn open(cache_dir: &Path, model_id: &str, revision: Option<&str>) -> HFResult<Self> {
-        let client = HFClientBuilder::new()
-            .cache_dir(cache_dir.to_path_buf())
-            .build()?;
+        Self::open_with(cache_dir, model_id, revision, None)
+    }
+
+    /// [`Self::open`], with a request that fails transiently not retried:
+    /// for a caller that has a cached copy to fall back on, so an
+    /// unreachable Hub costs one failed request, not several seconds of
+    /// backoff.
+    #[allow(dead_code)] // Used only by providers with a cache fallback.
+    pub(crate) fn open_without_retries(
+        cache_dir: &Path,
+        model_id: &str,
+        revision: Option<&str>,
+    ) -> HFResult<Self> {
+        Self::open_with(cache_dir, model_id, revision, Some(0))
+    }
+
+    fn open_with(
+        cache_dir: &Path,
+        model_id: &str,
+        revision: Option<&str>,
+        retries: Option<usize>,
+    ) -> HFResult<Self> {
+        let mut builder = HFClientBuilder::new().cache_dir(cache_dir.to_path_buf());
+        if let Some(n) = retries {
+            builder = builder.retry_max_attempts(n);
+        }
+        let client = builder.build()?;
         if let Some(rev) = revision
             && !is_safe_revision(rev)
         {
@@ -780,17 +804,19 @@ mod tests {
         // and returns the hashless path on every later load.
         let repo_dir = dir.path().join("models--Xenova--bge-small-en-v1.5");
         let ref_path = repo_dir.join("refs/main");
-        let commit = std::fs::read_to_string(&ref_path).unwrap();
-        let good = repo_dir
-            .join("snapshots")
-            .join(commit.trim())
-            .join("tokenizer.json");
         #[cfg(unix)]
-        std::os::unix::fs::symlink(
-            std::fs::read_link(&good).unwrap(),
-            repo_dir.join("snapshots/tokenizer.json"),
-        )
-        .unwrap();
+        {
+            let commit = std::fs::read_to_string(&ref_path).unwrap();
+            let good = repo_dir
+                .join("snapshots")
+                .join(commit.trim())
+                .join("tokenizer.json");
+            std::os::unix::fs::symlink(
+                std::fs::read_link(&good).unwrap(),
+                repo_dir.join("snapshots/tokenizer.json"),
+            )
+            .unwrap();
+        }
         std::fs::write(&ref_path, "").unwrap();
         run_stress_child(dir.path(), 1);
         let restored = std::fs::read_to_string(&ref_path).unwrap();

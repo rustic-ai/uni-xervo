@@ -58,6 +58,14 @@ impl ModelInfo for HybridAsSparse {
     fn active_execution_providers(&self) -> Vec<String> {
         self.inner.active_execution_providers()
     }
+
+    fn revision(&self) -> Option<String> {
+        self.inner.revision()
+    }
+
+    fn precision(&self) -> Option<String> {
+        self.inner.precision()
+    }
 }
 
 #[async_trait]
@@ -100,6 +108,14 @@ impl ModelInfo for HybridAsMultiVector {
     fn active_execution_providers(&self) -> Vec<String> {
         self.inner.active_execution_providers()
     }
+
+    fn revision(&self) -> Option<String> {
+        self.inner.revision()
+    }
+
+    fn precision(&self) -> Option<String> {
+        self.inner.precision()
+    }
 }
 
 #[async_trait]
@@ -141,6 +157,14 @@ impl ModelInfo for HybridAsDense {
 
     fn active_execution_providers(&self) -> Vec<String> {
         self.inner.active_execution_providers()
+    }
+
+    fn revision(&self) -> Option<String> {
+        self.inner.revision()
+    }
+
+    fn precision(&self) -> Option<String> {
+        self.inner.precision()
     }
 }
 

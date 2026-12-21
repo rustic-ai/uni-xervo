@@ -48,6 +48,7 @@ produced them:
 | `repo`, `revision` | the Hugging Face release; the test loads exactly this revision |
 | `onnxruntime`, `onnxruntime_library`, `onnxruntime_library_sha256` | the ONNX Runtime wheel and the exact library file that ran |
 | `platform` | `sys.platform` and machine |
+| `cpu_class` | on x86_64, the instruction-set class ONNX Runtime's INT8 kernels ran on (`tests/common/cpu_class.rs`) |
 | `intra_op_threads` | threads per session (1: a fixed reduction order) |
 
 ## Exact and tolerant comparison
@@ -60,16 +61,25 @@ graph as each other. A decision near a tie can therefore flip between builds,
 so the test has two modes:
 
 - **Exact** — `provider-onnx-dynamic` with `ORT_DYLIB_PATH` naming the library
-  whose SHA-256 is in `provenance.json`, and the pinned model. The sessions
-  run on `intra_op_threads`, and every discrete decision must match. Measured
-  for both tags: 0 differences on linux-x86_64 (839 and 798 decisions) and
-  on darwin-arm64 against its own set (844 and 810), fact margins within
+  whose SHA-256 is in `provenance.json`, the pinned model and, on x86_64, a
+  CPU whose `cpu_class` is the provenance's. The sessions run on
+  `intra_op_threads`, and every discrete decision must match. Measured for
+  both tags: 0 differences on linux-x86_64 (839 and 798 decisions) and on
+  darwin-arm64 against its own set (844 and 810), fact margins within
   2.3e-3.
 - **Tolerant** — any other build. Structure (windows, tokens, sentences,
   word counts) must match exactly; at most 2% of the discrete decisions may
   differ. Measured on the bundled build against its platform's goldens:
   0.24% (UltraBERT) and 0.54% (DeBERTa) on linux-x86_64, 0% for both on
   darwin-arm64, all of them facts near the threshold or their margins.
+
+The library picks its INT8 kernels by instruction set, so the same library
+answers differently on another x86_64 CPU: on a Xeon 6973P-C with AMX it
+differs from the linux-x86_64 goldens in 6 of 834 UltraBERT decisions on
+Linux, as does the Windows wheel on the same CPU. The linux-x86_64 goldens' `cpu_class`, `avxvnni`, was
+added by hand: those generator runs predate the field, and an Intel Core
+Ultra 9 185H (AVX-VNNI, no AVX-512) reproduces them exactly. On any other
+class the test runs tolerant and says why.
 
 Every difference is printed in both modes.
 

@@ -585,6 +585,53 @@ pub(crate) fn build_google_generate_payload(
     serde_json::Value::Object(payload)
 }
 
+/// Encode interleaved f32 PCM samples into a 16-bit mono WAV byte buffer.
+///
+/// Embedding APIs take one self-describing audio container, so
+/// [`AudioInput::Pcm`](crate::traits::AudioInput::Pcm) is wrapped here. With
+/// `channels > 1` each frame's samples are averaged to one mono sample; a
+/// trailing partial frame is dropped. `channels == 0` is treated as mono.
+/// Samples are clamped to `[-1.0, 1.0]` before conversion.
+#[cfg(any(feature = "provider-gemini", feature = "provider-llamacpp"))]
+pub(crate) fn encode_pcm_to_wav(sample_rate: u32, channels: u16, samples: &[f32]) -> Vec<u8> {
+    let channels_in = channels.max(1) as usize;
+    let mono: Vec<f32> = if channels_in == 1 {
+        samples.to_vec()
+    } else {
+        samples
+            .chunks_exact(channels_in)
+            .map(|frame| frame.iter().sum::<f32>() / channels_in as f32)
+            .collect()
+    };
+
+    let bits_per_sample: u16 = 16;
+    let out_channels: u16 = 1;
+    let byte_rate = sample_rate * (bits_per_sample as u32) * (out_channels as u32) / 8;
+    let block_align = out_channels * bits_per_sample / 8;
+    let data_size = (mono.len() as u32) * (bits_per_sample as u32) * (out_channels as u32) / 8;
+
+    let mut buf = Vec::with_capacity(44 + data_size as usize);
+    buf.extend_from_slice(b"RIFF");
+    buf.extend_from_slice(&(36 + data_size).to_le_bytes());
+    buf.extend_from_slice(b"WAVE");
+    buf.extend_from_slice(b"fmt ");
+    buf.extend_from_slice(&16u32.to_le_bytes()); // fmt chunk size
+    buf.extend_from_slice(&1u16.to_le_bytes()); // PCM format
+    buf.extend_from_slice(&out_channels.to_le_bytes());
+    buf.extend_from_slice(&sample_rate.to_le_bytes());
+    buf.extend_from_slice(&byte_rate.to_le_bytes());
+    buf.extend_from_slice(&block_align.to_le_bytes());
+    buf.extend_from_slice(&bits_per_sample.to_le_bytes());
+    buf.extend_from_slice(b"data");
+    buf.extend_from_slice(&data_size.to_le_bytes());
+    for sample in mono {
+        let clamped = sample.clamp(-1.0, 1.0);
+        let s = (clamped * i16::MAX as f32) as i16;
+        buf.extend_from_slice(&s.to_le_bytes());
+    }
+    buf
+}
+
 #[cfg(test)]
 mod embeddings_decoder_tests {
     use super::parse_openai_embeddings_response;
@@ -833,5 +880,71 @@ mod openai_chat_message_tests {
         let built = build_openai_chat_messages(&[message]);
         let rendered = built[0]["content"].to_string();
         assert!(rendered.contains("image_url"), "image lost: {rendered}");
+    }
+}
+
+#[cfg(all(test, any(feature = "provider-gemini", feature = "provider-llamacpp")))]
+mod pcm_wav_tests {
+    use super::encode_pcm_to_wav;
+
+    fn u16_at(b: &[u8], i: usize) -> u16 {
+        u16::from_le_bytes([b[i], b[i + 1]])
+    }
+    fn u32_at(b: &[u8], i: usize) -> u32 {
+        u32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]])
+    }
+    fn samples(b: &[u8]) -> Vec<i16> {
+        b[44..]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| i16::from_le_bytes(*c))
+            .collect()
+    }
+
+    #[test]
+    fn header_fields_describe_16_bit_mono_pcm() {
+        let wav = encode_pcm_to_wav(16_000, 1, &[0.0; 10]);
+        assert_eq!(&wav[0..4], b"RIFF");
+        assert_eq!(u32_at(&wav, 4), 36 + 20);
+        assert_eq!(&wav[8..12], b"WAVE");
+        assert_eq!(&wav[12..16], b"fmt ");
+        assert_eq!(u32_at(&wav, 16), 16);
+        assert_eq!(u16_at(&wav, 20), 1); // PCM
+        assert_eq!(u16_at(&wav, 22), 1); // mono
+        assert_eq!(u32_at(&wav, 24), 16_000);
+        assert_eq!(u32_at(&wav, 28), 32_000); // byte rate
+        assert_eq!(u16_at(&wav, 32), 2); // block align
+        assert_eq!(u16_at(&wav, 34), 16);
+        assert_eq!(&wav[36..40], b"data");
+        assert_eq!(u32_at(&wav, 40), 20);
+        assert_eq!(wav.len(), 44 + 20);
+    }
+
+    #[test]
+    fn mono_samples_pass_through() {
+        let wav = encode_pcm_to_wav(8_000, 1, &[0.0, 0.5, -0.5]);
+        assert_eq!(samples(&wav), vec![0, 16383, -16383]);
+    }
+
+    #[test]
+    fn stereo_is_averaged_to_mono_at_the_right_length() {
+        // Two frames: (1.0, 0.0) and (-0.5, -0.5).
+        let wav = encode_pcm_to_wav(8_000, 2, &[1.0, 0.0, -0.5, -0.5]);
+        assert_eq!(u16_at(&wav, 22), 1, "output is mono");
+        assert_eq!(u32_at(&wav, 40), 4, "two frames, two bytes each");
+        assert_eq!(samples(&wav), vec![16383, -16383]);
+    }
+
+    #[test]
+    fn a_trailing_partial_frame_is_dropped() {
+        let wav = encode_pcm_to_wav(8_000, 2, &[0.0, 0.0, 1.0]);
+        assert_eq!(samples(&wav).len(), 1);
+    }
+
+    #[test]
+    fn samples_are_clamped_and_zero_channels_is_mono() {
+        let wav = encode_pcm_to_wav(8_000, 0, &[2.0, -3.0]);
+        assert_eq!(samples(&wav), vec![i16::MAX, -i16::MAX]);
     }
 }

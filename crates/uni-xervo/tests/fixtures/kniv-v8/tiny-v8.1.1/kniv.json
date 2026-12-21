@@ -1,0 +1,2853 @@
+{
+ "contract": "2.0",
+ "model": {
+  "name": "kniv-v8-tiny-en",
+  "version": "8.1.0",
+  "run": "ettin-17m-s-v8f3t",
+  "encoder": "jhu-clsp/ettin-encoder-17m",
+  "languages": [
+   "en"
+  ]
+ },
+ "runtime": {
+  "min_version": "0.1.0",
+  "ort_version": "1.31",
+  "ort_build": "pyke"
+ },
+ "tokens": {
+  "pad": 50283,
+  "sep": 50282
+ },
+ "limits": {
+  "max_subwords": 1024,
+  "max_words": 512,
+  "word_pool": "first",
+  "coref_k": 100,
+  "label_max_subwords": 48,
+  "marker_max_subwords": 1024,
+  "span_max_width": 12,
+  "label_chunk": 64,
+  "verifier_truncation": [
+   96,
+   192
+  ],
+  "max_input_bytes": 1000000,
+  "max_relations": 256,
+  "max_pairs": 16384
+ },
+ "labels": {
+  "pos": [
+   "ADJ",
+   "ADP",
+   "ADV",
+   "AUX",
+   "CCONJ",
+   "DET",
+   "INTJ",
+   "NOUN",
+   "NUM",
+   "PART",
+   "PRON",
+   "PROPN",
+   "PUNCT",
+   "SCONJ",
+   "SYM",
+   "VERB",
+   "X"
+  ],
+  "morph": [
+   "_",
+   "Number=Sing",
+   "Degree=Pos",
+   "Number=Plur",
+   "Definite=Def|PronType=Art",
+   "VerbForm=Inf",
+   "Mood=Ind|Number=Sing|Person=3|Tense=Pres|VerbForm=Fin",
+   "Definite=Ind|PronType=Art",
+   "Tense=Past|VerbForm=Part|Voice=Pass",
+   "NumForm=Digit|NumType=Card",
+   "VerbForm=Fin",
+   "Mood=Ind|Number=Plur|Person=3|Tense=Pres|VerbForm=Fin",
+   "Mood=Ind|Number=Sing|Person=3|Tense=Past|VerbForm=Fin",
+   "Tense=Pres|VerbForm=Part",
+   "Case=Nom|Number=Sing|Person=1|PronType=Prs",
+   "PronType=Rel",
+   "Number=Sing|PronType=Dem",
+   "PronType=Int",
+   "Case=Nom|Person=2|PronType=Prs",
+   "VerbForm=Ger",
+   "Mood=Imp|VerbForm=Fin",
+   "Mood=Ind|Number=Sing|Person=1|Tense=Pres|VerbForm=Fin",
+   "Case=Nom|Gender=Neut|Number=Sing|Person=3|PronType=Prs",
+   "Polarity=Neg",
+   "NumForm=Word|NumType=Card",
+   "Tense=Past|VerbForm=Part",
+   "PronType=Ind",
+   "Degree=Cmp",
+   "PronType=Tot",
+   "Mood=Ind|Number=Sing|Person=2|Tense=Pres|VerbForm=Fin",
+   "Mood=Ind|Number=Plur|Person=3|Tense=Past|VerbForm=Fin",
+   "Case=Acc|Person=2|PronType=Prs",
+   "Case=Gen|Person=2|Poss=Yes|PronType=Prs",
+   "Case=Acc|Gender=Neut|Number=Sing|Person=3|PronType=Prs",
+   "Case=Acc|Number=Sing|Person=1|PronType=Prs",
+   "PronType=Dem",
+   "Degree=Sup",
+   "Case=Nom|Number=Plur|Person=3|PronType=Prs",
+   "Number=Plur|PronType=Dem",
+   "Case=Gen|Number=Plur|Person=3|Poss=Yes|PronType=Prs",
+   "Case=Nom|Gender=Masc|Number=Sing|Person=3|PronType=Prs",
+   "Case=Nom|Number=Plur|Person=1|PronType=Prs",
+   "Mood=Ind|Number=Sing|Person=1|Tense=Past|VerbForm=Fin",
+   "Case=Gen|Gender=Masc|Number=Sing|Person=3|Poss=Yes|PronType=Prs",
+   "Case=Gen|Gender=Neut|Number=Sing|Person=3|Poss=Yes|PronType=Prs",
+   "ExtPos=ADP",
+   "Degree=Pos|NumForm=Word|NumType=Ord",
+   "Case=Gen|Number=Plur|Person=1|Poss=Yes|PronType=Prs",
+   "Case=Gen|Number=Sing|Person=1|Poss=Yes|PronType=Prs",
+   "NumForm=Digit|NumType=Frac",
+   "Typo=Yes",
+   "PronType=Neg",
+   "Polarity=Pos",
+   "Mood=Ind|Number=Plur|Person=1|Tense=Pres|VerbForm=Fin",
+   "Number=Sing|PronType=Ind",
+   "Case=Acc|Number=Plur|Person=3|PronType=Prs",
+   "Foreign=Yes",
+   "NumForm=Combi|NumType=Ord|Number=Sing",
+   "Case=Acc|Gender=Masc|Number=Sing|Person=3|PronType=Prs",
+   "Case=Nom|Gender=Fem|Number=Sing|Person=3|PronType=Prs",
+   "Case=Gen|Gender=Fem|Number=Sing|Person=3|Poss=Yes|PronType=Prs",
+   "Case=Acc|Number=Plur|Person=1|PronType=Prs",
+   "Mood=Imp|Person=2|VerbForm=Fin",
+   "ExtPos=CCONJ",
+   "Degree=Pos|ExtPos=ADP",
+   "Mood=Ind|Number=Sing|Person=2|Tense=Past|VerbForm=Fin",
+   "Mood=Ind|Number=Plur|Person=1|Tense=Past|VerbForm=Fin",
+   "Case=Acc|Gender=Fem|Number=Sing|Person=3|PronType=Prs",
+   "NumForm=Roman|NumType=Card",
+   "ExtPos=ADV",
+   "Number=Sing|PronType=Neg",
+   "Degree=Pos|NumForm=Combi|NumType=Ord",
+   "Abbr=Yes|Number=Sing",
+   "Number=Ptan",
+   "ExtPos=ADP|Tense=Pres|VerbForm=Part",
+   "Degree=Cmp|ExtPos=ADV",
+   "ExtPos=SCONJ",
+   "NumForm=Word|NumType=Mult",
+   "Number=Sing|PronType=Tot",
+   "Mood=Ind|Number=Sing|Person=3|Tense=Pres|Typo=Yes|VerbForm=Fin",
+   "NumForm=Word|NumType=Frac|Number=Sing",
+   "Mood=Imp|VerbForm=Inf",
+   "VerbForm=Part",
+   "Poss=Yes|PronType=Rel",
+   "Case=Acc|Gender=Masc|Number=Sing|Person=3|PronType=Prs|Reflex=Yes",
+   "Abbr=Yes",
+   "Abbr=Yes|Number=Plur",
+   "Number=Sing|Person=3|PronType=Prs",
+   "Case=Acc|Gender=Neut|Number=Sing|Person=3|PronType=Emp|Reflex=Yes",
+   "Case=Acc|Number=Sing|Person=1|PronType=Prs|Reflex=Yes",
+   "ExtPos=PRON|PronType=Rcp",
+   "Case=Acc|Number=Plur|Person=3|PronType=Prs|Reflex=Yes",
+   "Case=Acc|Number=Sing|Person=2|PronType=Prs|Reflex=Yes",
+   "Case=Acc|Gender=Neut|Number=Sing|Person=3|PronType=Prs|Reflex=Yes",
+   "NumForm=Digit",
+   "Case=Nom|Number=Sing|Person=2|PronType=Prs",
+   "Case=Acc|Gender=Fem|Number=Sing|Person=3|PronType=Prs|Reflex=Yes",
+   "Mood=Ind|Number=Sing|Person=1|Tense=Pres|Typo=Yes|VerbForm=Fin",
+   "Abbr=Yes|NumForm=Word|NumType=Card",
+   "Foreign=Yes|Number=Sing",
+   "Gender=Neut|Number=Sing|Person=1|Poss=Yes|PronType=Prs",
+   "Mood=Ind|Person=3|Tense=Past|VerbForm=Fin",
+   "Mood=Ind|VerbForm=Fin",
+   "Case=Acc|Number=Sing|Person=2|PronType=Prs",
+   "Mood=Ind|Tense=Past|VerbForm=Fin|Voice=Pass",
+   "Mood=Ind|Tense=Pres|VerbForm=Fin",
+   "Mood=Ind|Tense=Past|VerbForm=Fin",
+   "Mood=Ind|Number=Sing|Tense=Pres|VerbForm=Fin",
+   "NumForm=Word|NumType=Frac|PronType=Ind",
+   "NumForm=Combi|Number=Sing",
+   "Mood=Ind|Tense=Past|VerbForm=Part|Voice=Pass",
+   "Mood=Ind|Number=Sing|Person=3|Tense=Past|VerbForm=Fin|Voice=Pass",
+   "Mood=Ind|Person=3|Tense=Pres|VerbForm=Fin",
+   "Case=Acc|Number=Plur|Person=3|PronType=Emp|Reflex=Yes",
+   "Case=Acc|Number=Plur|Person=1|PronType=Prs|Reflex=Yes",
+   "NumForm=Word|Number=Sing",
+   "Gender=Masc|Number=Sing|Person=3|Poss=Yes|PronType=Prs",
+   "Mood=Ind|Person=3|Tense=Past|VerbForm=Fin|Voice=Pass",
+   "Case=Gen|Person=2|PronType=Prs",
+   "Number=Sing|PronType=Rcp",
+   "Mood=Ind|Number=Sing|Tense=Past|VerbForm=Fin",
+   "PronType=Prs",
+   "Case=Acc|Gender=Masc|Number=Sing|Person=3|PronType=Emp|Reflex=Yes",
+   "Gender=Neut|Number=Sing|Person=2|Poss=Yes|PronType=Prs",
+   "Case=Acc|Number=Plur|Person=3|PronType=Prs|Style=Coll|Typo=Yes",
+   "ExtPos=ADV|Number=Sing",
+   "NumForm=Combi|NumType=Card|Number=Ptan",
+   "Case=Gen|Number=Sing|Person=2|PronType=Prs",
+   "NumForm=Word|NumType=Frac|Number=Plur",
+   "Mood=Ind|Number=Plur|Person=3|Tense=Pres|VerbForm=Inf",
+   "Mood=Ind|Number=Sing|VerbForm=Fin",
+   "Mood=Ind|Number=Sing|Person=2|Tense=Pres|Typo=Yes|VerbForm=Fin",
+   "Tense=Past|VerbForm=Fin",
+   "Tense=Past|VerbForm=Fin|Voice=Pass",
+   "Tense=Pres|VerbForm=Ger",
+   "Case=Nom|Number=Sing|Person=3|PronType=Prs",
+   "Number=Sing|VerbForm=Fin",
+   "Tense=Past|VerbForm=Inf",
+   "Gender=Neut|Number=Sing|Person=3|Poss=Yes|PronType=Prs",
+   "Number=Sing|PronType=Prs",
+   "Tense=Pres|VerbForm=Fin",
+   "Degree=Pos|NumType=Ord",
+   "Case=Acc|Number=Sing|Person=3|PronType=Prs",
+   "Case=Acc|Gender=Fem|Number=Sing|Person=3|Poss=Yes|PronType=Prs",
+   "Mood=Ind|Number=Plur|Person=3|Tense=Past|VerbForm=Fin|Voice=Pass",
+   "Mood=Ind|Person=3|VerbForm=Fin",
+   "Number=Plur|Person=1|Poss=Yes|PronType=Prs",
+   "Case=Gen|Number=Sing|Person=2|Poss=Yes|PronType=Prs",
+   "Gender=Fem|Number=Sing|Person=3|Poss=Yes|PronType=Prs",
+   "Mood=Ind|VerbForm=Inf",
+   "Mood=Ind|Number=Sing|Tense=Past|VerbForm=Fin|Voice=Pass",
+   "PronType=Art",
+   "Mood=Ind|Tense=Past|VerbForm=Part",
+   "NumForm=Combi|NumType=Card|Number=Plur",
+   "VerbForm=Part|Voice=Pass",
+   "Case=Acc|PronType=Prs",
+   "Case=Acc|Number=Plur|Person=3|PronType=Prs|Style=Coll",
+   "Number=Sing|PronType=Rel",
+   "Mood=Ind|Number=Sing|Tense=Past|VerbForm=Part|Voice=Pass",
+   "Mood=Ind|Person=3|Tense=Past|VerbForm=Part|Voice=Pass",
+   "Case=Gen|PronType=Prs",
+   "Number=Sing|Person=1|Poss=Yes|PronType=Prs",
+   "Style=Vrnc",
+   "Case=Gen|Person=3|Poss=Yes|PronType=Prs",
+   "Mood=Ind|Number=Sing|Person=3|VerbForm=Fin",
+   "NumForm=Word|NumType=Ord",
+   "Number=Plur|VerbForm=Inf",
+   "Mood=Ind|Number=Plur|Tense=Pres|VerbForm=Fin",
+   "Mood=Ind|Number=Sing|Tense=Past|VerbForm=Part",
+   "Tense=Pres|VerbForm=Inf",
+   "Abbr=Yes|NumForm=Roman|NumType=Card",
+   "Mood=Ind|Number=Plur|Person=3|VerbForm=Inf",
+   "Person=3|VerbForm=Fin",
+   "Mood=Ind|Number=Sing|Person=3|Tense=Past|VerbForm=Part|Voice=Pass",
+   "NumType=Frac|Number=Sing",
+   "Number=Plur|Person=3|VerbForm=Inf",
+   "Mood=Ind|Number=Plur|Person=2|Tense=Pres|VerbForm=Fin",
+   "Case=Acc|Number=Sing|PronType=Prs",
+   "Case=Acc|Person=3|PronType=Prs",
+   "Mood=Ind|Number=Plur|Person=3|VerbForm=Fin",
+   "Mood=Ind|Number=Sing|Person=2|VerbForm=Fin",
+   "VerbForm=Inf|Voice=Pass",
+   "Case=Nom|PronType=Prs",
+   "NumForm=Word",
+   "Case=Gen|Poss=Yes|PronType=Dem",
+   "Case=Nom|Person=3|PronType=Prs",
+   "Mood=Ind|Number=Sing|Person=1|VerbForm=Fin",
+   "Number=Sing|Tense=Pres|VerbForm=Fin",
+   "Polarity=Neg|Typo=Yes",
+   "Mood=Imp|Number=Sing|Tense=Pres|VerbForm=Fin",
+   "Mood=Imp|Tense=Pres|VerbForm=Fin",
+   "Mood=Ind|Number=Plur|Tense=Pres|VerbForm=Inf",
+   "Mood=Ind|Person=2|Tense=Pres|VerbForm=Fin",
+   "Mood=Ind|Tense=Pres|VerbForm=Inf",
+   "NumType=Frac|Number=Plur",
+   "Number=Sing|Person=3|VerbForm=Fin",
+   "Number=Sing|Tense=Pres|VerbForm=Inf",
+   "Case=Gen|Number=Plur|Person=3|PronType=Prs",
+   "Case=Gen|Poss=Yes|PronType=Prs",
+   "Case=Nom|Gender=Masc|Number=Sing|Person=3|Poss=Yes|PronType=Prs",
+   "Mood=Ind|Number=Plur|Person=1|Tense=Pres|VerbForm=Inf",
+   "Mood=Ind|Number=Sing|Person=1|Tense=Past|VerbForm=Part",
+   "Mood=Ind|Person=1|Tense=Pres|VerbForm=Fin",
+   "Mood=Ind|Person=3|Tense=Pres|VerbForm=Inf",
+   "Mood=Ind|Person=3|VerbForm=Inf",
+   "NumForm=Word|NumType=Frac",
+   "Person=3|VerbForm=Inf",
+   "VerbForm=Fin|Voice=Pass",
+   "Mood=Ind|Number=Sing|Person=1|Style=Vrnc|Tense=Pres|VerbForm=Fin",
+   "Mood=Ind|Number=Sing|Person=1|Tense=Pres|VerbForm=Inf",
+   "Number=Plur|Person=3|Tense=Pres|VerbForm=Inf",
+   "Number=Plur|Tense=Pres|VerbForm=Inf",
+   "Tense=Past|VerbForm=Inf|Voice=Pass",
+   "Case=Acc|Number=Plur|Person=2|PronType=Prs|Reflex=Yes",
+   "Gender=Neut|Number=Sing|Person=3|PronType=Prs",
+   "Mood=Ind|Number=Plur|VerbForm=Inf",
+   "Number=Sing|Person=1|Tense=Pres|VerbForm=Inf",
+   "Number=Sing|Person=2|Poss=Yes|PronType=Prs",
+   "Case=Gen|Number=Plur|PronType=Dem",
+   "Case=Gen|Number=Sing|Person=1|PronType=Prs",
+   "Case=Gen|Poss=Yes",
+   "Case=Gen|PronType=Dem",
+   "Mood=Ind|Number=Plur|Person=1|VerbForm=Fin",
+   "Mood=Ind|Number=Plur|Tense=Past|VerbForm=Part|Voice=Pass",
+   "Number=Sing|Person=2|VerbForm=Fin",
+   "Number=Sing|Person=3|Poss=Yes|PronType=Prs",
+   "Person=1|VerbForm=Inf",
+   "Person=2|VerbForm=Fin",
+   "Person=3|Tense=Pres|VerbForm=Fin",
+   "Case=Acc|Gender=Fem|Number=Sing|Person=3|PronType=Emp|Reflex=Yes",
+   "Case=Gen|Number=Sing|Person=3|PronType=Prs",
+   "Case=Nom|Number=Sing|PronType=Prs",
+   "Gender=Fem|Number=Sing|Person=3|PronType=Prs",
+   "Mood=Imp|Number=Sing|Person=2|Tense=Pres|VerbForm=Fin",
+   "Mood=Imp|Number=Sing|Person=2|VerbForm=Fin",
+   "Mood=Imp|Number=Sing|VerbForm=Fin",
+   "Mood=Imp|Person=2|Tense=Pres|VerbForm=Fin",
+   "Mood=Imp|VerbForm=Fin|Voice=Pass",
+   "Mood=Ind|Number=Plur|Tense=Past|VerbForm=Fin|Voice=Pass",
+   "Mood=Ind|Number=Sing|Person=1|Tense=Past|VerbForm=Part|Voice=Pass",
+   "Mood=Ind|Person=2|VerbForm=Fin",
+   "NumForm=Combi",
+   "NumForm=Combi|Number=Plur",
+   "NumForm=Word|NumType=Ord|Number=Sing",
+   "Number=Plur|Person=1|VerbForm=Inf",
+   "Number=Plur|Person=3|Poss=Yes|PronType=Prs",
+   "Number=Plur|Person=3|PronType=Prs",
+   "Number=Plur|Person=3|Tense=Pres|VerbForm=Fin",
+   "Number=Sing|Person=1|VerbForm=Inf",
+   "Person=1|Tense=Pres|VerbForm=Inf",
+   "Person=2|PronType=Prs",
+   "Person=3|Tense=Past|VerbForm=Part|Voice=Pass"
+  ],
+  "lemma": [
+   "|0|",
+   "|1|",
+   "l|0|",
+   "|2|",
+   "|2|be",
+   "|3|",
+   "|3|be",
+   "|3|e",
+   "|3|y",
+   "l|1|",
+   "|1|''",
+   "|1|ve",
+   "|1|'s",
+   "|2|I",
+   "|1|um",
+   "|4|be",
+   "|3|is",
+   "|1|y",
+   "|1|-",
+   "|4|",
+   "l|3|",
+   "|1|.m.",
+   "|2|y",
+   "|4|rson",
+   "|4|ind",
+   "|1|'",
+   "|2|e",
+   "|2|ot",
+   "|3|at",
+   "|2|ke",
+   "l|2|",
+   "|2|would",
+   "|2|we",
+   "|3|will",
+   "l|3|is",
+   "l|3|e",
+   "l|1|.m.",
+   "|2|o",
+   "|3|ome",
+   "|1|d",
+   "l|3|y",
+   "|0|ram",
+   "|4|good",
+   "|1|be",
+   "|2|in",
+   "|2|an",
+   "|1|I",
+   "|6|good",
+   "|2|et",
+   "|4|000",
+   "|0|s",
+   "|3|ake",
+   "|3|ell",
+   "|4|go",
+   "|3|old",
+   "|3|have",
+   "|2|ee",
+   "|2|ow",
+   "|5|ink",
+   "|1|ad",
+   "|0|enefit",
+   "|1|thousand",
+   "|2|ave",
+   "|0|.",
+   "l|1|ersus",
+   "|1|on",
+   "|6|ar",
+   "|1|would",
+   "|3|and",
+   "|1|e",
+   "|3|ive",
+   "|5|ing",
+   "|4|y",
+   "|2|ep",
+   "|2|el",
+   "|3|ear",
+   "|4|eak",
+   "|2|will",
+   "|1|et",
+   "|3|oot",
+   "l|2|o",
+   "|0|n",
+   "|3|eak",
+   "|3|fe",
+   "|2|it",
+   "|0|illion",
+   "|6|well",
+   "|3|ite",
+   "|2|is",
+   "l|2|et",
+   "|1|ersus",
+   "|5|bad",
+   "|3|all",
+   "|1|and",
+   "|3|ose",
+   "|4|ie",
+   "|2|un",
+   "|3|ise",
+   "|1|ilometer",
+   "|1|ill",
+   "|4|tch",
+   "l|3|at",
+   "|2|aw",
+   "|5|eek",
+   "|3|ike",
+   "l|4|",
+   "l|4|rson",
+   "|4|well",
+   "|2|have",
+   "l|1|ve",
+   "|4|500",
+   "|0|f",
+   "|0|ith",
+   "|3|ing",
+   "l|2|an",
+   "|5|uy",
+   "|4|ex",
+   "|3|ink",
+   "l|6|ar",
+   "|1|l",
+   "|4|ooth",
+   "|6|oldman",
+   "|5|et",
+   "|3|f",
+   "|4|eeze",
+   "|1|you",
+   "|0|or",
+   "|5|each",
+   "|2|they",
+   "|1|ot",
+   "|0|ute",
+   "|11|umication",
+   "|1|ed",
+   "|2|ose",
+   "|4|eal",
+   "|6|Friday",
+   "|0|ch",
+   "|3|ang",
+   "|5|ight",
+   "|1|us",
+   "l|4|ind",
+   "|1|we",
+   "|0|e",
+   "|1|o",
+   "|1|ght",
+   "|6|Monday",
+   "|4|200",
+   "|0|l",
+   "|3|Mod",
+   "|0|at",
+   "|0|ember",
+   "|3|eat",
+   "|7|Chinese",
+   "|8|European",
+   "|8|Thursday",
+   "|3|rn",
+   "l|3|ear",
+   "|6|Sunday",
+   "|7|encie",
+   "l|1|ot",
+   "|6|London",
+   "l|2|y",
+   "|1|ute",
+   "|4|300",
+   "|8|pournal",
+   "|0|ruary",
+   "|2|or",
+   "|3|yncy",
+   "|6|Google",
+   "|1|llialial",
+   "|3|ine",
+   "|4|600",
+   "|8|onder",
+   "|1|ls",
+   "|11|pournalist",
+   "|5|atlab",
+   "l|0|n",
+   "|8|0000000",
+   "|8|American",
+   "|2|.k.a.",
+   "|3|ick",
+   "|6|ization",
+   "l|1|d",
+   "l|2|e",
+   "|2|s",
+   "l|3|uc",
+   "|1|illileter",
+   "|3|id",
+   "|6|prer",
+   "|3|t",
+   "|4|400",
+   "|4|e",
+   "|3|ouse",
+   "|4|100",
+   "|4|800",
+   "|6|old",
+   "|3|eal",
+   "|4|0000",
+   "|0|il",
+   "|2|pe",
+   "|4|700",
+   "|4|ject",
+   "l|1|e",
+   "|3|Los",
+   "l|5|ink",
+   "|4|goot",
+   "l|1|ad",
+   "|0|C",
+   "|0|ober",
+   "|6|mlirpcc",
+   "l|0|illion",
+   "|2|im",
+   "l|1|ltra-violet",
+   "|5|Asian",
+   "|5|een",
+   "l|3|ell",
+   "|1|illile",
+   "|2|TV",
+   "|3|Lee",
+   "|3|ide",
+   "|3|ll",
+   "|4|900",
+   "|6|French",
+   "l|2|ke",
+   "l|0|m.",
+   "|7|ama2gmd",
+   "l|2|en",
+   "|3|oan",
+   "|3|rane",
+   "l|1|y",
+   "l|5|oion",
+   "l|7|iuest",
+   "|1|illion",
+   "|2|We",
+   "|3|that",
+   "|0|t",
+   "|2|to",
+   "|3|ize",
+   "|7|ervices",
+   "|3|aTH",
+   "|3|sy",
+   "|4|er",
+   "|4|sed",
+   "l|8|o_st",
+   "|0|E",
+   "|1|ou",
+   "|1|unce",
+   "|2|as",
+   "|2|ig",
+   "|7|optelet",
+   "|7|qPhone",
+   "l|3|CU",
+   "l|4|App",
+   "|1|our",
+   "|5|eadme",
+   "|5|old",
+   "|6|Donald",
+   "|6|_ditit",
+   "|7|roin",
+   "l|0|ur",
+   "|2|d",
+   "|3|us",
+   "|3|wer",
+   "|4|ASAP",
+   "|6|aire",
+   "|7|Knight",
+   "l|4|icam",
+   "|1|\"",
+   "|2|ve",
+   "|2|\u2026",
+   "|3|ze",
+   "|4|rough",
+   "|5|he",
+   "l|2|b",
+   "l|2|d",
+   "|1|.g.",
+   "|1|hship",
+   "|3|olt",
+   "l|3|Op",
+   "l|4|IOp",
+   "|10|Republican",
+   "|1|.e.",
+   "|3|se",
+   "|4|_phath",
+   "|4|ts",
+   "|6|ifakan",
+   "l|2|ow",
+   "l|6|C-net",
+   "|0|ephone",
+   "|18|artua--entual--tonts",
+   "|1|.",
+   "|3|yncie",
+   "|4|7000",
+   "|5|Canon",
+   "|8|0000,00",
+   "l|16|SIX-shellscipt",
+   "l|4|SIBs",
+   "l|4|idos",
+   "|10|llalllor-lor-lor-lor-lor-lor-lor-lo",
+   "|1|C",
+   "|1|L",
+   "|1|aA",
+   "|3|ey",
+   "|4|atin",
+   "|4|etta",
+   "|6|luote",
+   "|7|e_ng",
+   "|8|Carolina",
+   "|8|Werewolf",
+   "l|3|ome",
+   "l|4|f",
+   "|0|y",
+   "|1|h",
+   "|1|ke",
+   "|1|tein",
+   "|3|r",
+   "|3|yr",
+   "|5|_ty",
+   "|5|aurant",
+   "|5|entg",
+   "|6|perate",
+   "|6|puote",
+   "|6|tants",
+   "|7|Angeles",
+   "|7|English",
+   "|7|hod",
+   "|8|Congress",
+   "|9|Christmas",
+   "l|12|Translation",
+   "l|1|um",
+   "l|2|r",
+   "l|3|do",
+   "l|4|fe2",
+   "|0|day",
+   "|0|pect",
+   "|1|of",
+   "|2|ighway",
+   "|2|oc",
+   "|2|our",
+   "|2|ovember",
+   "|3|g",
+   "|3|utr",
+   "|4|een",
+   "|4|epors",
+   "|4|link",
+   "|5|-fcs",
+   "|5|maoon",
+   "|6|-checks",
+   "|6|een",
+   "|8|5000000",
+   "|8|Limerick",
+   "|9|petation",
+   "l|11|FeedOption",
+   "l|1|l",
+   "l|3|ite",
+   "l|3|rane",
+   "l|4|ipos",
+   "l|5|ing",
+   "|0|R",
+   "|0|ll",
+   "|11|-ferenceres",
+   "|2|he",
+   "|2|of",
+   "|2|rviewviews",
+   "|2|your",
+   "|3|-p",
+   "|3|ipe",
+   "|3|x",
+   "|4|030",
+   "|4|1000",
+   "|4|Fort",
+   "|4|West",
+   "|4|lon",
+   "|4|rpt",
+   "|4|ser",
+   "|5|ig",
+   "|5|pret",
+   "|6|_ers",
+   "|6|parser",
+   "|7|0000.00",
+   "|7|blable",
+   "|7|nnight",
+   "|8|Canadian",
+   "l|0|f",
+   "l|18|AccountCedentialentialentialliallialliallia",
+   "l|1|ill",
+   "l|3|ive",
+   "l|3|t",
+   "l|3|yncy",
+   "l|5|Book",
+   "l|7|ordaraam",
+   "l|7|rard",
+   "|0|ugh",
+   "|12|ojjyjjobjjects",
+   "|1|he",
+   "|1|n",
+   "|1|t",
+   "|1|voir",
+   "|21|nerators--coutinde",
+   "|2|''",
+   "|2|ac",
+   "|2|le",
+   "|2|os",
+   "|2|um",
+   "|2|xe",
+   "|37|--dentententy-con-con-con-con-con-co",
+   "|3|aok",
+   "|3|d",
+   "|3|et",
+   "|3|ong",
+   "|3|slos",
+   "|4|06",
+   "|4|080",
+   "|4|950",
+   "|5|-aid",
+   "|5|Latin",
+   "|5|entent",
+   "|5|posals",
+   "|5|qPad",
+   "|6|France",
+   "|6|_ange",
+   "|6|uniren",
+   "|7|Airport",
+   "|7|elelate",
+   "|7|opption",
+   "|8|8000000",
+   "|8|Japanese",
+   "|8|ribte",
+   "|9|ccounting",
+   "l|13|NumberMethod",
+   "l|1|ou",
+   "l|2|ee",
+   "l|2|ot",
+   "l|3|Cam",
+   "l|3|ake",
+   "l|3|dd",
+   "l|6|Canvas",
+   "l|6|Fille",
+   "l|7|Result",
+   "|0|nesday",
+   "|10|lacehollder",
+   "|11|ll_w_syl_sylink_ks",
+   "|17|qPyType_FFomSlos",
+   "|1|can",
+   "|1|have",
+   "|1|it",
+   "|1|var",
+   "|1|vas",
+   "|1|w",
+   "|25|qPyUnicode_CopyChacter",
+   "|2|'s",
+   "|2|flag",
+   "|2|l",
+   "|3|Bay",
+   "|3|_na_na_na_ne",
+   "|3|eng",
+   "|3|lis",
+   "|3|mend",
+   "|3|mom",
+   "|3|oN",
+   "|4|0001",
+   "|4|007",
+   "|4|050",
+   "|4|070",
+   "|4|250",
+   "|4|4000",
+   "|4|550",
+   "|4|5500",
+   "|4|5966",
+   "|4|dam",
+   "|4|efs",
+   "|4|ging",
+   "|4|jct",
+   "|4|jt",
+   "|4|lcollcolls",
+   "|4|mall",
+   "|4|port",
+   "|5|ardis",
+   "|5|eisos",
+   "|5|gone",
+   "|5|ntent",
+   "|5|olmes",
+   "|5|rher",
+   "|6|Figure",
+   "|6|eronet",
+   "|6|hollder",
+   "|6|jjjects",
+   "|7|Mexican",
+   "|7|aumling",
+   "|7|con-con",
+   "|7|luot",
+   "|8|eSOURCES",
+   "|8|oadaattry",
+   "l|15|SequenceMethod",
+   "l|1|n",
+   "l|1|tein",
+   "l|3|Km",
+   "l|3|oot",
+   "l|6|Guest",
+   "l|9|IEsAsset",
+   "|10|erfer__ler__lits",
+   "|11|g-g--g-fers",
+   "|12|-pipe-ojjjbjjs",
+   "|13|-pas-eywewwwwwwwwws",
+   "|17|ule-rententqentqts",
+   "|18|rededed-ned",
+   "|1|aa",
+   "|1|ken",
+   "|1|tin",
+   "|20|pe-steraterateralerateraleraterale",
+   "|20|storvectorected",
+   "|21|-ultiperers",
+   "|25|eracy",
+   "|2|a",
+   "|3|May",
+   "|3|iod",
+   "|3|te",
+   "|3|yly",
+   "|3|yryryryryryryryryryryryryryryryryry",
+   "|4|069",
+   "|4|1660",
+   "|4|350",
+   "|4|4400",
+   "|4|6006",
+   "|4|7700",
+   "|4|7750",
+   "|4|960",
+   "|4|PPg",
+   "|4|___________xdared",
+   "|4|_locks",
+   "|4|_phaths",
+   "|4|encens",
+   "|4|g",
+   "|4|jjects",
+   "|4|lcolls",
+   "|4|rs",
+   "|5|-specsp",
+   "|5|Greek",
+   "|5|Paris",
+   "|5|World",
+   "|5|dnees",
+   "|5|drith",
+   "|5|ern",
+   "|5|ger",
+   "|5|ingting",
+   "|5|ise",
+   "|5|nind",
+   "|5|nosim",
+   "|5|rench",
+   "|5|yity",
+   "|6|Canada",
+   "|6|eer",
+   "|6|fINISH",
+   "|6|rcorers",
+   "|6|rder",
+   "|7|-bjjbjject",
+   "|7|-def",
+   "|7|efe",
+   "|7|eloitte",
+   "|7|ipily",
+   "|7|nation",
+   "|7|packet",
+   "|8|0000,000",
+   "|8|500000",
+   "|8|6000000",
+   "|8|Democrat",
+   "|8|FomSlos",
+   "|8|_ess",
+   "|8|engerenereners",
+   "|9|erulatory",
+   "|9|ggumtumt",
+   "|9|ip_stor",
+   "l|11|C-shipment",
+   "l|14|Sallesuance",
+   "l|20|runlimite",
+   "l|2|I",
+   "l|2|a",
+   "l|2|in",
+   "l|3|IIs",
+   "l|3|Up",
+   "l|3|aa",
+   "l|3|eak",
+   "l|3|f",
+   "l|4|PGe",
+   "l|4|lon",
+   "l|4|tch",
+   "l|4|y",
+   "l|5|Base",
+   "l|5|Tool",
+   "l|5|Typpe",
+   "l|5|Util",
+   "l|5|View",
+   "l|6|iuire",
+   "l|6|lulild",
+   "l|7|Option",
+   "l|7|Script",
+   "l|7|enoary",
+   "l|8|Specials",
+   "l|8|emarary",
+   "|0|A",
+   "|0|B",
+   "|0|V",
+   "|0|g",
+   "|10|aoologist",
+   "|10|er_er__ler__ts",
+   "|10|hepe",
+   "|10|one-fe-faflaflaflafaflafaflafag",
+   "|12|-eplencentacent",
+   "|12|ecorecorecord",
+   "|12|ject-mess",
+   "|13|poin-pattern",
+   "|14|bacbaclaclaclaclaclaclaclaclacl",
+   "|16|ePy_DebugOffset",
+   "|16|pocesspptiononononononononononononononon",
+   "|16|qPyNumberMethod",
+   "|17|ental----tya--type",
+   "|18|-event-lop-ethod",
+   "|18|qPySequenceMethod",
+   "|1|ear",
+   "|1|m",
+   "|1|ndlers",
+   "|1|oad",
+   "|1|ough",
+   "|1|rm",
+   "|1|ta",
+   "|1|up",
+   "|20|oedes-ores",
+   "|22|qPyMem_Setupdebbbbbugs",
+   "|23|qPyObject_ClearWeakefkefs",
+   "|23|qpve",
+   "|2|_w_w",
+   "|2|aX",
+   "|2|cc",
+   "|2|ce",
+   "|2|des",
+   "|2|ls",
+   "|2|pes",
+   "|2|re",
+   "|2|sy",
+   "|2|te",
+   "|3|-pe",
+   "|3|New",
+   "|3|Pge",
+   "|3|dos",
+   "|3|el",
+   "|3|es",
+   "|3|eve",
+   "|3|le",
+   "|3|lils",
+   "|3|llols",
+   "|3|o",
+   "|3|ohn",
+   "|3|p",
+   "|3|per",
+   "|3|ts",
+   "|3|ude",
+   "|3|ycy",
+   "|4|-libibe",
+   "|4|0007",
+   "|4|005",
+   "|4|0065",
+   "|4|160",
+   "|4|3000",
+   "|4|3500",
+   "|4|360",
+   "|4|4500",
+   "|4|4660",
+   "|4|5000",
+   "|4|5006",
+   "|4|590",
+   "|4|650",
+   "|4|660",
+   "|4|766",
+   "|4|776",
+   "|4|8000",
+   "|4|8006",
+   "|4|8860",
+   "|4|890",
+   "|4|BBe",
+   "|4|Flay",
+   "|4|Sony",
+   "|4|_ar",
+   "|4|aIRS",
+   "|4|ake",
+   "|4|ames",
+   "|4|an",
+   "|4|arvar",
+   "|4|cks",
+   "|4|eer",
+   "|4|eive",
+   "|4|et",
+   "|4|ibe",
+   "|4|jects",
+   "|4|r_cor",
+   "|4|sf",
+   "|5|-case",
+   "|5|-line",
+   "|5|20005",
+   "|5|20055",
+   "|5|__na_e",
+   "|5|be",
+   "|5|ething",
+   "|5|forth",
+   "|5|good",
+   "|5|ifchr",
+   "|5|ifoht",
+   "|5|igpt",
+   "|5|ll",
+   "|5|murdo",
+   "|5|ntents",
+   "|5|poin",
+   "|5|ppppos",
+   "|5|qpsc",
+   "|5|sShe_",
+   "|6|------cos",
+   "|6|-itit",
+   "|6|Boston",
+   "|6|__odelodels",
+   "|6|diosk",
+   "|6|eHQENaA",
+   "|6|eZakmi",
+   "|6|entals",
+   "|6|gumts",
+   "|6|itize",
+   "|6|lsylinglinks",
+   "|6|rdard",
+   "|6|reread",
+   "|7|cColor",
+   "|7|cacter",
+   "|7|cbacks",
+   "|7|ecember",
+   "|7|eheyuany",
+   "|7|eroland",
+   "|7|erponter",
+   "|7|ime_e_ne_s",
+   "|7|istsise",
+   "|7|lialialialialis",
+   "|8|-agers",
+   "|8|-cluuuude",
+   "|8|-earng",
+   "|8|-pouct",
+   "|8|200000",
+   "|8|30020001",
+   "|8|7000000",
+   "|8|8337,568",
+   "|8|ama2icmd",
+   "|8|aroeting",
+   "|8|cacont",
+   "|8|pression",
+   "|9|-contants",
+   "|9|American",
+   "|9|ctiongactiong",
+   "|9|epepleples",
+   "|9|pptionononononononononononononono",
+   "l|10|Curencie",
+   "l|10|P-networks",
+   "l|10|Preseserving",
+   "l|11|I-support",
+   "l|11|Implement",
+   "l|12|Corporation",
+   "l|12|EC-xml-name",
+   "l|12|EO-governor",
+   "l|14|NUTranslation",
+   "l|16|Eval_InitTreread",
+   "l|16|Tools-Submbmule",
+   "l|18|CompileStringFFgs",
+   "l|1|OS",
+   "l|1|cs",
+   "l|1|hief",
+   "l|1|hip",
+   "l|1|ld",
+   "l|1|ls",
+   "l|23|ifastccal",
+   "l|27|Eval_CallojbjectyctyK",
+   "l|2|J",
+   "l|2|Us",
+   "l|2|ade",
+   "l|2|el",
+   "l|3|CX",
+   "l|3|EZ",
+   "l|3|X1",
+   "l|3|g",
+   "l|3|lls",
+   "l|3|oc",
+   "l|3|wer",
+   "l|4|Key",
+   "l|4|Map",
+   "l|4|Row",
+   "l|4|eer",
+   "l|4|ire",
+   "l|4|oing",
+   "l|5|Bean",
+   "l|5|Byte",
+   "l|5|Deal",
+   "l|5|Dict",
+   "l|5|Flop",
+   "l|5|Sale",
+   "l|5|umars",
+   "l|6|",
+   "l|6|DP-11",
+   "l|6|Event",
+   "l|6|Frame",
+   "l|6|NAase",
+   "l|6|Point",
+   "l|6|depath",
+   "l|6|peter",
+   "l|6|rsent",
+   "l|6|sitte",
+   "l|7|Parser",
+   "l|7|Party",
+   "l|7|String",
+   "l|7|inoar",
+   "l|8|Migrant",
+   "l|8|ilindow",
+   "l|9|Argument",
+   "l|9|B-Engine",
+   "l|9|SE-back",
+   "|0|P",
+   "|0|uid",
+   "|10|-secutycrity",
+   "|10|arly",
+   "|10|ember",
+   "|10|enenenenenenenenenenenenenenenenenen",
+   "|10|ercrentaal",
+   "|10|erver",
+   "|10|orMat_art",
+   "|10|ospitality",
+   "|11|7000,000.00",
+   "|11|athematiscy",
+   "|11|g_____dule",
+   "|11|incomplete",
+   "|11|lul-chang-hange",
+   "|12|-optyppe",
+   "|12|0000,00000",
+   "|12|creen-objjjbjjs",
+   "|12|emethenoary",
+   "|12|ofessionales",
+   "|12|qPy_tp_base",
+   "|13|-te-ppacke",
+   "|13|emetherarar",
+   "|13|llsemticsem",
+   "|14|-nvoices-bicles-bicles-bicles-bicles-",
+   "|14|000",
+   "|14|king-ebbbbsite",
+   "|14|ter-enter--entityr--tyr--tyr--tyr--ty",
+   "|15|",
+   "|15|TETTTTTTTETTTTETTTTETTTTETTTTETTTTE",
+   "|15|aMLHttpRRquest",
+   "|15|thetredededed",
+   "|16|deded-ned",
+   "|16|qPyCompilerFlaFs",
+   "|17|qPyEval_Gttocalcls",
+   "|17|qPy_slot_subslslos",
+   "|17|ustom-dom--dom",
+   "|18|UsignNeBd",
+   "|18|bigus-us-g-umtumts",
+   "|18|pYMALoccy",
+   "|19|engentor-aton-con-con-con-con-con-con",
+   "|1|ES",
+   "|1|aO",
+   "|1|cls",
+   "|1|e_s",
+   "|1|head",
+   "|1|ka",
+   "|1|lal",
+   "|1|ly",
+   "|1|p",
+   "|1|rbon",
+   "|20|oISA",
+   "|21|UC",
+   "|22|qPyEval_GtiraLeLLLLcalLLclallallallallalls",
+   "|22|qPyModule_AdFFdFF",
+   "|26|ustom--don-econ-econ-econ-econ-econ-",
+   "|28|hleantartup.com//ipcpriple",
+   "|2|-clls",
+   "|2|Italian",
+   "|2|KC",
+   "|2|ale",
+   "|2|ed",
+   "|2|es",
+   "|2|ide",
+   "|2|karkarkarkarg",
+   "|2|lalg",
+   "|2|og",
+   "|2|oning",
+   "|2|plied",
+   "|2|pos",
+   "|2|ras",
+   "|2|vice",
+   "|2|wd",
+   "|33|_exale_ce_e_tatatatatatatatatatatatatatata",
+   "|33|yzer.com/us/-nodelas/blas/blas/",
+   "|3|-one",
+   "|3|Air",
+   "|3|Ky",
+   "|3|__________________________________",
+   "|3|aME",
+   "|3|ak",
+   "|3|allue",
+   "|3|cke",
+   "|3|dns",
+   "|3|dom",
+   "|3|e_s",
+   "|3|eake",
+   "|3|face",
+   "|3|iok",
+   "|3|iop",
+   "|3|ipt",
+   "|3|ks",
+   "|3|l",
+   "|3|lade",
+   "|3|ls",
+   "|3|lue",
+   "|3|n",
+   "|3|oDEE",
+   "|3|oUT",
+   "|3|oos",
+   "|3|pad",
+   "|3|ppp",
+   "|3|tos",
+   "|3|uude",
+   "|3|yrie",
+   "|4|0003",
+   "|4|0006",
+   "|4|003",
+   "|4|0055",
+   "|4|006",
+   "|4|0062",
+   "|4|010",
+   "|4|060",
+   "|4|089",
+   "|4|090",
+   "|4|097",
+   "|4|099",
+   "|4|2000",
+   "|4|230",
+   "|4|3099",
+   "|4|3770",
+   "|4|426",
+   "|4|5007",
+   "|4|569",
+   "|4|570",
+   "|4|6500",
+   "|4|6609",
+   "|4|677",
+   "|4|7770",
+   "|4|8500",
+   "|4|8800",
+   "|4|9000",
+   "|4|9066",
+   "|4|9699",
+   "|4|9770",
+   "|4|Be",
+   "|4|Jack",
+   "|4|______________________________",
+   "|4|_____xed",
+   "|4|arch",
+   "|4|ard",
+   "|4|e--o",
+   "|4|eok",
+   "|4|hoey",
+   "|4|ick",
+   "|4|jjbjjs",
+   "|4|lle",
+   "|4|nbp",
+   "|4|ohdm",
+   "|4|oman",
+   "|4|ost",
+   "|4|path",
+   "|4|pist",
+   "|4|r",
+   "|4|slam",
+   "|4|venue",
+   "|4|ving",
+   "|4|word",
+   "|50|comp.com/an-com--om-vacom-vasion-va",
+   "|5|",
+   "|5|-go",
+   "|5|-hos",
+   "|5|Irish",
+   "|5|PPPPts",
+   "|5|_ord",
+   "|5|_t__d",
+   "|5|_verber",
+   "|5|afame",
+   "|5|cdais",
+   "|5|dmlns",
+   "|5|e-bulbuld",
+   "|5|efcon",
+   "|5|erntern",
+   "|5|ffice",
+   "|5|irusr",
+   "|5|isgid",
+   "|5|iwusr",
+   "|5|nergy",
+   "|5|ning",
+   "|5|noins",
+   "|5|ond",
+   "|5|ondon",
+   "|5|organ",
+   "|5|orian",
+   "|5|oroay",
+   "|5|orrim",
+   "|5|osina",
+   "|5|pise",
+   "|5|ppaas",
+   "|5|qPod",
+   "|5|rder",
+   "|5|ryryryryryryryryryryryryryryryryryryr",
+   "|5|ule",
+   "|5|usfta",
+   "|6|",
+   "|6|Series",
+   "|6|__mer",
+   "|6|caliclaliclls",
+   "|6|echay",
+   "|6|empest",
+   "|6|eraise",
+   "|6|filily",
+   "|6|furotcc",
+   "|6|imothy",
+   "|6|isarnaa",
+   "|6|itime",
+   "|6|listelis",
+   "|6|loggs",
+   "|6|lookupp",
+   "|6|marker",
+   "|6|oGBRMR",
+   "|6|ocunet",
+   "|6|ount",
+   "|6|ourism",
+   "|6|ragge",
+   "|6|saposalos",
+   "|7|--fer",
+   "|7|-ower",
+   "|7|-power",
+   "|7|___ule",
+   "|7|asialpn",
+   "|7|ckacke",
+   "|7|efefe",
+   "|7|epeded",
+   "|7|ereleft",
+   "|7|etadataa",
+   "|7|evinson",
+   "|7|ewewrewrewrewrewrerd",
+   "|7|iindoww",
+   "|7|nimate",
+   "|7|og_info",
+   "|7|olding",
+   "|7|ommend",
+   "|7|pGroup",
+   "|7|pte",
+   "|7|talitale",
+   "|8|-oriente",
+   "|8|0455,249",
+   "|8|0755000",
+   "|8|080000",
+   "|8|3000000",
+   "|8|40060032",
+   "|8|5000,00",
+   "|8|51555550",
+   "|8|80093200",
+   "|8|9000000",
+   "|8|9500,200",
+   "|8|Movement",
+   "|8|aliinriaa",
+   "|8|artment",
+   "|8|er_mouse",
+   "|8|essiones",
+   "|8|lation",
+   "|8|ohnsMith",
+   "|8|ovenant",
+   "|8|pe-pararas",
+   "|8|pustice",
+   "|8|ruggle",
+   "|8|v-donor",
+   "|9|-aruments",
+   "|9|-con-conts",
+   "|9|-iterators",
+   "|9|-s-ojjjjts",
+   "|9|Hollywood",
+   "|9|Southeast",
+   "|9|amecenter",
+   "|9|eNSE_RANK",
+   "|9|ed-heade",
+   "|9|ndefault",
+   "|9|p-seting",
+   "|9|steasteasteasteasteasteasteasteastea",
+   "|9|ttP_PROXY"
+  ],
+  "dep": [
+   "root",
+   "acl",
+   "acl:relcl",
+   "advcl",
+   "advcl:relcl",
+   "advmod",
+   "amod",
+   "appos",
+   "aux",
+   "aux:pass",
+   "case",
+   "cc",
+   "cc:preconj",
+   "ccomp",
+   "compound",
+   "compound:prt",
+   "conj",
+   "cop",
+   "csubj",
+   "csubj:outer",
+   "csubj:pass",
+   "dep",
+   "det",
+   "det:predet",
+   "discourse",
+   "dislocated",
+   "expl",
+   "fixed",
+   "flat",
+   "goeswith",
+   "iobj",
+   "list",
+   "mark",
+   "nmod",
+   "nmod:desc",
+   "nmod:npmod",
+   "nmod:poss",
+   "nmod:tmod",
+   "nsubj",
+   "nsubj:outer",
+   "nsubj:pass",
+   "nummod",
+   "obj",
+   "obl",
+   "obl:agent",
+   "obl:npmod",
+   "obl:tmod",
+   "orphan",
+   "parataxis",
+   "punct",
+   "reparandum",
+   "vocative",
+   "xcomp"
+  ],
+  "ner": [
+   "O",
+   "B-PERSON",
+   "I-PERSON",
+   "B-NORP",
+   "I-NORP",
+   "B-FAC",
+   "I-FAC",
+   "B-ORG",
+   "I-ORG",
+   "B-GPE",
+   "I-GPE",
+   "B-LOC",
+   "I-LOC",
+   "B-PRODUCT",
+   "I-PRODUCT",
+   "B-EVENT",
+   "I-EVENT",
+   "B-WORK_OF_ART",
+   "I-WORK_OF_ART",
+   "B-LAW",
+   "I-LAW",
+   "B-LANGUAGE",
+   "I-LANGUAGE",
+   "B-DATE",
+   "I-DATE",
+   "B-TIME",
+   "I-TIME",
+   "B-PERCENT",
+   "I-PERCENT",
+   "B-MONEY",
+   "I-MONEY",
+   "B-QUANTITY",
+   "I-QUANTITY",
+   "B-ORDINAL",
+   "I-ORDINAL",
+   "B-CARDINAL",
+   "I-CARDINAL"
+  ],
+  "cls": [
+   "Question",
+   "Inform",
+   "Directive",
+   "Commissive",
+   "Feedback",
+   "Social"
+  ],
+  "sentiment": [
+   "positive",
+   "negative",
+   "neutral"
+  ],
+  "srl": [
+   "O",
+   "V",
+   "B-ARG0",
+   "I-ARG0",
+   "B-ARG1",
+   "I-ARG1",
+   "B-ARG2",
+   "I-ARG2",
+   "B-ARG3",
+   "I-ARG3",
+   "B-ARG4",
+   "I-ARG4",
+   "B-ARGM-TMP",
+   "I-ARGM-TMP",
+   "B-ARGM-LOC",
+   "I-ARGM-LOC",
+   "B-ARGM-MNR",
+   "I-ARGM-MNR",
+   "B-ARGM-CAU",
+   "I-ARGM-CAU",
+   "B-ARGM-PRP",
+   "I-ARGM-PRP",
+   "B-ARGM-NEG",
+   "I-ARGM-NEG",
+   "B-ARGM-ADV",
+   "I-ARGM-ADV",
+   "B-ARGM-DIR",
+   "I-ARGM-DIR",
+   "B-ARGM-DIS",
+   "I-ARGM-DIS",
+   "B-ARGM-EXT",
+   "I-ARGM-EXT",
+   "B-ARGM-MOD",
+   "I-ARGM-MOD",
+   "B-ARGM-PRD",
+   "I-ARGM-PRD",
+   "B-ARGM-GOL",
+   "I-ARGM-GOL",
+   "B-ARGM-COM",
+   "I-ARGM-COM",
+   "B-ARGM-REC",
+   "I-ARGM-REC"
+  ],
+  "ent_type": [
+   "LOC",
+   "MISC",
+   "NUM",
+   "ORG",
+   "PER",
+   "TIME"
+  ]
+ },
+ "files": {
+  "calibration.json": {
+   "size": 2094,
+   "sha256": "6a552f69adfba2a2d60ff6e2f2825b5312eb8b118d67a7da5be6184e07404ca1"
+  },
+  "config.json": {
+   "size": 634,
+   "sha256": "e98923088ab6944a12dd1fdea19116d41ec4f1d65cb5706eab591bace5f86107"
+  },
+  "heads/attr.safetensors": {
+   "size": 14989640,
+   "sha256": "e11a586564ce2fff660681c16c1fa893197cb10e565a1b1a0dd54505122dd52a"
+  },
+  "heads/relation.safetensors": {
+   "size": 73246464,
+   "sha256": "298ca8e30ad9183b477393081e8bf2280bd010531ad5716f1e94289d8e38cef3"
+  },
+  "heads/span.safetensors": {
+   "size": 8081244,
+   "sha256": "d3e3e94a07e9851d1702228405ac59ab4459bc89c3a843ebb91ac5c638a941bb"
+  },
+  "heads/verifier_head.safetensors": {
+   "size": 2124304,
+   "sha256": "2e18438ab316280c0269fb5b1485fb0e4d0ae798bda2807611d03981e7ebe9fa"
+  },
+  "kniv_v8/__init__.py": {
+   "size": 235,
+   "sha256": "b9b3bc1201c7717ba9c243a18f05677074ab025a3fcf2ea2e5b027a5541a89c3"
+  },
+  "kniv_v8/entities.py": {
+   "size": 9461,
+   "sha256": "90034b74435781b1c054b7b1b96778aaede188ec9c8ac209593b10c9b9437e1e"
+  },
+  "kniv_v8/examples/quickstart.py": {
+   "size": 1277,
+   "sha256": "95a0592807da5cc83fe3c8a75079ad9f5a937ab752313f8dbf167ca509ac32a2"
+  },
+  "kniv_v8/open_facts.py": {
+   "size": 13413,
+   "sha256": "f315a2ae82e14e2e86c4f65ba79c632dffdb7846d34bc68b974a9dbd4f2385ed"
+  },
+  "kniv_v8/pack.py": {
+   "size": 7350,
+   "sha256": "b29696e872352bae183a16a679b71c756fe1cddbf8b57a9eae9fb131f9a15f4d"
+  },
+  "kniv_v8/runtime.py": {
+   "size": 51410,
+   "sha256": "2aeb5a060d719d85fdd595d190086c056b709b55c07769ef037e0f20e0fb557c"
+  },
+  "kniv_v8/v81.py": {
+   "size": 7772,
+   "sha256": "7de21face721ac3ab45d82103e2656d8ed0fc4d542a492b30e1eec28d0909676"
+  },
+  "kniv_v8/verifier.py": {
+   "size": 9876,
+   "sha256": "7d3dce4ffa60e6884077f40ad4dffce3defd3b6b344c1c688868e08e2b0c1fb1"
+  },
+  "kniv_v8/windows.py": {
+   "size": 6243,
+   "sha256": "c2529772d452d68f8b20818bfc26b15ff67104079ed40568197853c46a1e3ea1"
+  },
+  "label_bank.json": {
+   "size": 531536,
+   "sha256": "a9bd7a6f172a6c9103c8135ecb1b871ea843b5c0bf2c1d3735beb5595dc9e8db"
+  },
+  "onnx/attr-int8.onnx": {
+   "size": 3794038,
+   "sha256": "59389e7fe3c263936cfad1dc4ca0d86c40e30e7744812ebb3d55b6bd44120d55"
+  },
+  "onnx/attr.onnx": {
+   "size": 14994158,
+   "sha256": "199efcb8f74a62f8e180edf0c4653c872b3a5a45812b68e0aee4063a50f32acd"
+  },
+  "onnx/coref_spans-int8.onnx": {
+   "size": 249461,
+   "sha256": "7eabeb84ecec6cecc17bf8f852e0e68c7205447a7999b94361ef043ff5825419"
+  },
+  "onnx/coref_spans.onnx": {
+   "size": 946474,
+   "sha256": "3c580863bdb36202801f53e250fce6817dae6deb1c7e67d79f99102ac4193976"
+  },
+  "onnx/dep_rel-int8.onnx": {
+   "size": 885574,
+   "sha256": "efab0ef5e50b90ed45aae39622f5688d6826fc69dc73571fef74f9c095fa791b"
+  },
+  "onnx/dep_rel.onnx": {
+   "size": 3530519,
+   "sha256": "ddf4dbe9a9d7124134d49489e003146000699ff9ea82d0180a8278adb83ea9ea"
+  },
+  "onnx/int8_eval.json": {
+   "size": 855,
+   "sha256": "c9e32411486efe9a7d636e787cf41147eab30a1ae6700aed374d742bb073de1d"
+  },
+  "onnx/label-fp16.onnx": {
+   "size": 35552043,
+   "sha256": "d3e2be837c83df638a88e557cade1e56402dfadd1433d24e82c296a811187a49"
+  },
+  "onnx/label-q8e.onnx": {
+   "size": 245121,
+   "sha256": "0921b7234b248d6b16813786a94b3424979b252c9e1d073af5484012c6ba7b00"
+  },
+  "onnx/label-q8e.onnx.data": {
+   "size": 1699840,
+   "sha256": "7ba6273770354dcce200c64ed6f4d959761b17bff2951fa1b0cd2bce7f1a3667"
+  },
+  "onnx/label.onnx": {
+   "size": 183036,
+   "sha256": "d7c0c62979c206a0d1431817daca597f232bb3d6f10d89e613dd4ef99dfdee5a"
+  },
+  "onnx/label.onnx.data": {
+   "size": 2489344,
+   "sha256": "d1287a3a7da688556f6100d2d94abf1356f3d8b558e4c3620b006d83ff4a266b"
+  },
+  "onnx/marker_encoder-q8e.onnx": {
+   "size": 234721,
+   "sha256": "9924db1fb4ef08ada243784209ed60f454a318936787159369d779ff7c11f948"
+  },
+  "onnx/marker_encoder-q8e.onnx.data": {
+   "size": 1634304,
+   "sha256": "8aaf2c78bd0e8e505c2687c145c2873c7bd21ec71b8fbfb9e852e2e2868afe7e"
+  },
+  "onnx/marker_encoder.onnx": {
+   "size": 180965,
+   "sha256": "709b9f24da7a8cb873b6aa177a705457498f018e938d257ee3b82794cd810370"
+  },
+  "onnx/marker_encoder.onnx.data": {
+   "size": 5734400,
+   "sha256": "432db6909b231efbe9d5ee36a04ab39dbb29821d03a9ce31a1949f0c1d35582c"
+  },
+  "onnx/onnx_meta.json": {
+   "size": 35520,
+   "sha256": "8804f6a1ae8e246ed46a5f0e25f5a71a9a562603d52c3214fe0443d91bb0340e"
+  },
+  "onnx/plain-q8e.onnx": {
+   "size": 337157,
+   "sha256": "cbd460784896bfbffda2cb5e89fee22865f26d9ca7655a182225483ef69cd391"
+  },
+  "onnx/plain-q8e.onnx.data": {
+   "size": 28085908,
+   "sha256": "21edfb7720e9b71a49c062983d27628079b8dec7081101d3bf666eee7c5b5c45"
+  },
+  "onnx/plain.onnx": {
+   "size": 310344,
+   "sha256": "8e5f346ecf7dc930ae678e56bf417aa0d80c50aad81ece6a7ee72342e6d098af"
+  },
+  "onnx/plain.onnx.data": {
+   "size": 85072332,
+   "sha256": "28c45a2a90398362e507f0b73f9a1c58dfbacc25206399ab4a60be2bf51c78a3"
+  },
+  "onnx/relation_head-q8e.onnx": {
+   "size": 21279831,
+   "sha256": "c0c8bc6dfc4adbc7b83be8298c7a94551e9e3d50044fb8e5a071368d8b61f5d8"
+  },
+  "onnx/relation_head.onnx": {
+   "size": 73273657,
+   "sha256": "3e5a3eaebb1fb6c9dff4da70ad05825d91847ef5aec2492c27cd8138fee8d3d6"
+  },
+  "onnx/span-int8.onnx": {
+   "size": 2058549,
+   "sha256": "46de73ccdc3493825366ef3be3e7ea4554a8112d239fdac251b4b8c67e2107c7"
+  },
+  "onnx/span.onnx": {
+   "size": 8092122,
+   "sha256": "346fc568304d9cf3e52405a3d6272cf73e45e7147f38d46df6a8d76f2702ebb9"
+  },
+  "onnx/srl_roles-int8.onnx": {
+   "size": 3796230,
+   "sha256": "1a64f160334d8322e1590b31a2ffc62e475901bb531e1fd9f033129481f515a7"
+  },
+  "onnx/srl_roles.onnx": {
+   "size": 14839820,
+   "sha256": "8741961910f20c2f9ab568b795a42b4ef483a8fd540369d52e4e056f5ec4ee36"
+  },
+  "onnx/type_label-fp16.onnx": {
+   "size": 35552043,
+   "sha256": "6e35a8c90c6f506f670f797107c849fb3fda7e799c1b363ecd549028806216bb"
+  },
+  "onnx/type_label-q8e.onnx": {
+   "size": 245561,
+   "sha256": "ea5f88cbdc655adc0008d7ec8c76ef204c2f88c366094e7d79a62a6322d33a1e"
+  },
+  "onnx/type_label-q8e.onnx.data": {
+   "size": 1699840,
+   "sha256": "bdb201bc1be3700cceaf9467aa88a8b3a128b176bf58d1f80d3eb593e4dd35a5"
+  },
+  "onnx/type_label.onnx": {
+   "size": 183341,
+   "sha256": "1f2f0f7b2cdf28f79134f2c6d5bbb1fd025c986843715e2eb2292fa9f86ade88"
+  },
+  "onnx/type_label.onnx.data": {
+   "size": 2489344,
+   "sha256": "021b5deab929689644b78ae58eb65745fc64976c7b23b3610b70385914cdcaf2"
+  },
+  "onnx/verifier-q8e.onnx": {
+   "size": 182636,
+   "sha256": "2a74bc7bee48165dbc3d44bfbdcae4081bb6cc0b945e3e4158b4d79e5991417f"
+  },
+  "onnx/verifier-q8e.onnx.data": {
+   "size": 6646784,
+   "sha256": "af790e36074b397172d9605e527f034f0c64c1991b418e71be031f02bf726f85"
+  },
+  "onnx/verifier.onnx": {
+   "size": 171142,
+   "sha256": "1aef4fb3028a5b102cd66f07c4843f475aa8c128367ea145ff6b774ff7ca9d0e"
+  },
+  "onnx/verifier.onnx.data": {
+   "size": 17735680,
+   "sha256": "a3b1c1decb0eaef5ebe944550dec5e3745056fc9d28789d5b472696662043b1a"
+  },
+  "onnx/verifier_meta.json": {
+   "size": 69857,
+   "sha256": "7f58cebae9e27c1653e7e5319ef0ccb29447457b69ae31a34660bed450416079"
+  },
+  "tokenizer.json": {
+   "size": 3583228,
+   "sha256": "6c8aaa9a542084f2457eab775d4eeb51f92a70c0fd9de28d5edb0ddec3c08d30"
+  },
+  "tokenizer_config.json": {
+   "size": 380,
+   "sha256": "fb54f027372062b2ca52282efb04d178a8b57167a00cd8f4e816515823a2c016"
+  }
+ },
+ "graphs": {
+  "attr": {
+   "files": [
+    "onnx/attr.onnx"
+   ],
+   "inputs": [
+    {
+     "name": "pair",
+     "dtype": "float32",
+     "shape": [
+      "A",
+      768
+     ]
+    },
+    {
+     "name": "labels",
+     "dtype": "float32",
+     "shape": [
+      "A",
+      768
+     ]
+    },
+    {
+     "name": "ent",
+     "dtype": "float32",
+     "shape": [
+      "E",
+      256
+     ]
+    },
+    {
+     "name": "fact_win",
+     "dtype": "int64",
+     "shape": [
+      "A"
+     ]
+    },
+    {
+     "name": "ent_win",
+     "dtype": "int64",
+     "shape": [
+      "E"
+     ]
+    }
+   ],
+   "outputs": [
+    {
+     "name": "polarity",
+     "dtype": "float32",
+     "shape": [
+      "A",
+      2
+     ]
+    },
+    {
+     "name": "modality",
+     "dtype": "float32",
+     "shape": [
+      "A",
+      6
+     ]
+    },
+    {
+     "name": "holder",
+     "dtype": "float32",
+     "shape": [
+      "A",
+      "E1"
+     ]
+    },
+    {
+     "name": "time",
+     "dtype": "float32",
+     "shape": [
+      "A",
+      "E1"
+     ]
+    }
+   ],
+   "opset": 17,
+   "operators": [],
+   "variants": {
+    "int8": [
+     "onnx/attr-int8.onnx"
+    ]
+   },
+   "batch": true,
+   "replaceable": false,
+   "lazy": false
+  },
+  "coref_spans": {
+   "files": [
+    "onnx/coref_spans.onnx"
+   ],
+   "inputs": [
+    {
+     "name": "coref_words",
+     "dtype": "float32",
+     "shape": [
+      "B",
+      "W",
+      256
+     ]
+    },
+    {
+     "name": "heads",
+     "dtype": "int64",
+     "shape": [
+      "M"
+     ]
+    },
+    {
+     "name": "sent_of_word",
+     "dtype": "int64",
+     "shape": [
+      "B",
+      "W"
+     ]
+    }
+   ],
+   "outputs": [
+    {
+     "name": "span_logits",
+     "dtype": "float32",
+     "shape": [
+      "M",
+      65,
+      2
+     ]
+    },
+    {
+     "name": "span_pos",
+     "dtype": "int64",
+     "shape": [
+      "M",
+      65
+     ]
+    }
+   ],
+   "opset": 17,
+   "operators": [],
+   "variants": {
+    "int8": [
+     "onnx/coref_spans-int8.onnx"
+    ]
+   },
+   "batch": true,
+   "replaceable": false,
+   "lazy": false
+  },
+  "dep_rel": {
+   "files": [
+    "onnx/dep_rel.onnx"
+   ],
+   "inputs": [
+    {
+     "name": "rel_dep",
+     "dtype": "float32",
+     "shape": [
+      "B",
+      "W",
+      128
+     ]
+    },
+    {
+     "name": "rel_head",
+     "dtype": "float32",
+     "shape": [
+      "B",
+      "W1",
+      128
+     ]
+    },
+    {
+     "name": "head",
+     "dtype": "int64",
+     "shape": [
+      "B",
+      "W"
+     ]
+    }
+   ],
+   "outputs": [
+    {
+     "name": "dep_rel",
+     "dtype": "float32",
+     "shape": [
+      "B",
+      "W",
+      53
+     ]
+    }
+   ],
+   "opset": 17,
+   "operators": [],
+   "variants": {
+    "int8": [
+     "onnx/dep_rel-int8.onnx"
+    ]
+   },
+   "batch": true,
+   "replaceable": false,
+   "lazy": false
+  },
+  "label": {
+   "files": [
+    "onnx/label.onnx",
+    "onnx/label.onnx.data",
+    "onnx/plain.onnx.data"
+   ],
+   "inputs": [
+    {
+     "name": "label_ids",
+     "dtype": "int64",
+     "shape": [
+      "K",
+      "L"
+     ]
+    },
+    {
+     "name": "label_mask",
+     "dtype": "int64",
+     "shape": [
+      "K",
+      "L"
+     ]
+    }
+   ],
+   "outputs": [
+    {
+     "name": "label_emb",
+     "dtype": "float32",
+     "shape": [
+      "K",
+      1024
+     ]
+    }
+   ],
+   "opset": 17,
+   "operators": [
+    "com.microsoft.MatMulNBits"
+   ],
+   "variants": {
+    "fp16": [
+     "onnx/label-fp16.onnx"
+    ],
+    "q8e": [
+     "onnx/label-q8e.onnx",
+     "onnx/label-q8e.onnx.data",
+     "onnx/plain-q8e.onnx.data"
+    ]
+   },
+   "batch": true,
+   "replaceable": false,
+   "lazy": false
+  },
+  "marker_encoder": {
+   "files": [
+    "onnx/marker_encoder.onnx",
+    "onnx/marker_encoder.onnx.data",
+    "onnx/plain.onnx.data"
+   ],
+   "inputs": [
+    {
+     "name": "rm_input_ids",
+     "dtype": "int64",
+     "shape": [
+      "B",
+      "T"
+     ]
+    },
+    {
+     "name": "rm_attention_mask",
+     "dtype": "int64",
+     "shape": [
+      "B",
+      "T"
+     ]
+    }
+   ],
+   "outputs": [
+    {
+     "name": "hidden",
+     "dtype": "float32",
+     "shape": [
+      "B",
+      "T",
+      256
+     ]
+    },
+    {
+     "name": "attn_last",
+     "dtype": "float32",
+     "shape": [
+      "B",
+      "Castattn_last_dim_1",
+      "T",
+      "T"
+     ]
+    }
+   ],
+   "opset": 17,
+   "operators": [
+    "com.microsoft.MatMulNBits"
+   ],
+   "variants": {
+    "q8e": [
+     "onnx/marker_encoder-q8e.onnx",
+     "onnx/marker_encoder-q8e.onnx.data",
+     "onnx/plain-q8e.onnx.data"
+    ]
+   },
+   "batch": true,
+   "replaceable": false,
+   "lazy": false
+  },
+  "plain": {
+   "files": [
+    "onnx/plain.onnx",
+    "onnx/plain.onnx.data"
+   ],
+   "inputs": [
+    {
+     "name": "input_ids",
+     "dtype": "int64",
+     "shape": [
+      "B",
+      "T"
+     ]
+    },
+    {
+     "name": "attention_mask",
+     "dtype": "int64",
+     "shape": [
+      "B",
+      "T"
+     ]
+    },
+    {
+     "name": "first_subword",
+     "dtype": "int64",
+     "shape": [
+      "B",
+      "W"
+     ]
+    },
+    {
+     "name": "word_mask",
+     "dtype": "bool",
+     "shape": [
+      "B",
+      "W"
+     ]
+    },
+    {
+     "name": "sent_of_word",
+     "dtype": "int64",
+     "shape": [
+      "B",
+      "W"
+     ]
+    },
+    {
+     "name": "sent_ids",
+     "dtype": "int64",
+     "shape": [
+      "B",
+      "S"
+     ]
+    }
+   ],
+   "outputs": [
+    {
+     "name": "pos",
+     "dtype": "float32",
+     "shape": [
+      "B",
+      "W",
+      17
+     ]
+    },
+    {
+     "name": "morph",
+     "dtype": "float32",
+     "shape": [
+      "B",
+      "W",
+      252
+     ]
+    },
+    {
+     "name": "lemma",
+     "dtype": "float32",
+     "shape": [
+      "B",
+      "W",
+      1089
+     ]
+    },
+    {
+     "name": "ner",
+     "dtype": "float32",
+     "shape": [
+      "B",
+      "W",
+      37
+     ]
+    },
+    {
+     "name": "arc",
+     "dtype": "float32",
+     "shape": [
+      "B",
+      "W",
+      "W1"
+     ]
+    },
+    {
+     "name": "rel_dep",
+     "dtype": "float32",
+     "shape": [
+      "B",
+      "W",
+      128
+     ]
+    },
+    {
+     "name": "rel_head",
+     "dtype": "float32",
+     "shape": [
+      "B",
+      "W1",
+      128
+     ]
+    },
+    {
+     "name": "srl_pred",
+     "dtype": "float32",
+     "shape": [
+      "B",
+      "W",
+      2
+     ]
+    },
+    {
+     "name": "srl_words",
+     "dtype": "float32",
+     "shape": [
+      "B",
+      "W",
+      "GatherElementssrl_words_dim_2"
+     ]
+    },
+    {
+     "name": "cls",
+     "dtype": "float32",
+     "shape": [
+      "B",
+      "S",
+      6
+     ]
+    },
+    {
+     "name": "sentiment",
+     "dtype": "float32",
+     "shape": [
+      "B",
+      "S",
+      3
+     ]
+    },
+    {
+     "name": "coref_words",
+     "dtype": "float32",
+     "shape": [
+      "B",
+      "W",
+      256
+     ]
+    },
+    {
+     "name": "coref_scores",
+     "dtype": "float32",
+     "shape": [
+      "B",
+      "W",
+      "Concatcoref_scores_dim_2"
+     ]
+    },
+    {
+     "name": "coref_cand",
+     "dtype": "int64",
+     "shape": [
+      "B",
+      "W",
+      "TopKcoref_cand_dim_2"
+     ]
+    },
+    {
+     "name": "ent",
+     "dtype": "float32",
+     "shape": [
+      "B",
+      "W",
+      13
+     ]
+    },
+    {
+     "name": "span_words",
+     "dtype": "float32",
+     "shape": [
+      "B",
+      "W",
+      "GatherElementsspan_words_dim_2"
+     ]
+    }
+   ],
+   "opset": 17,
+   "operators": [
+    "com.microsoft.MatMulNBits"
+   ],
+   "variants": {
+    "q8e": [
+     "onnx/plain-q8e.onnx",
+     "onnx/plain-q8e.onnx.data"
+    ]
+   },
+   "batch": true,
+   "replaceable": false,
+   "lazy": false
+  },
+  "relation_head": {
+   "files": [
+    "onnx/relation_head.onnx"
+   ],
+   "inputs": [
+    {
+     "name": "hidden",
+     "dtype": "float32",
+     "shape": [
+      "B",
+      "T",
+      256
+     ]
+    },
+    {
+     "name": "attn_last",
+     "dtype": "float32",
+     "shape": [
+      "B",
+      4,
+      "T",
+      "T"
+     ]
+    },
+    {
+     "name": "rm_attention_mask",
+     "dtype": "int64",
+     "shape": [
+      "B",
+      "T"
+     ]
+    },
+    {
+     "name": "men_pos",
+     "dtype": "int64",
+     "shape": [
+      "M"
+     ]
+    },
+    {
+     "name": "men_ent",
+     "dtype": "int64",
+     "shape": [
+      "M"
+     ]
+    },
+    {
+     "name": "ent_ids",
+     "dtype": "int64",
+     "shape": [
+      "E"
+     ]
+    },
+    {
+     "name": "pair_h",
+     "dtype": "int64",
+     "shape": [
+      "P"
+     ]
+    },
+    {
+     "name": "pair_t",
+     "dtype": "int64",
+     "shape": [
+      "P"
+     ]
+    },
+    {
+     "name": "pair_win",
+     "dtype": "int64",
+     "shape": [
+      "P"
+     ]
+    },
+    {
+     "name": "label_emb",
+     "dtype": "float32",
+     "shape": [
+      "K",
+      1024
+     ]
+    }
+   ],
+   "outputs": [
+    {
+     "name": "logits",
+     "dtype": "float32",
+     "shape": [
+      "P",
+      "K1"
+     ]
+    },
+    {
+     "name": "pair",
+     "dtype": "float32",
+     "shape": [
+      "P",
+      768
+     ]
+    },
+    {
+     "name": "labels",
+     "dtype": "float32",
+     "shape": [
+      "B",
+      "K",
+      "Castlabels_dim_2"
+     ]
+    },
+    {
+     "name": "ent",
+     "dtype": "float32",
+     "shape": [
+      "E",
+      "Whereent_dim_1"
+     ]
+    }
+   ],
+   "opset": 17,
+   "operators": [
+    "com.microsoft.MatMulNBits"
+   ],
+   "variants": {
+    "q8e": [
+     "onnx/relation_head-q8e.onnx"
+    ]
+   },
+   "batch": true,
+   "replaceable": true,
+   "lazy": false
+  },
+  "span": {
+   "files": [
+    "onnx/span.onnx"
+   ],
+   "inputs": [
+    {
+     "name": "span_words",
+     "dtype": "float32",
+     "shape": [
+      "B",
+      "W",
+      256
+     ]
+    },
+    {
+     "name": "start",
+     "dtype": "int64",
+     "shape": [
+      "N"
+     ]
+    },
+    {
+     "name": "end",
+     "dtype": "int64",
+     "shape": [
+      "N"
+     ]
+    },
+    {
+     "name": "span_win",
+     "dtype": "int64",
+     "shape": [
+      "N"
+     ]
+    },
+    {
+     "name": "type_emb",
+     "dtype": "float32",
+     "shape": [
+      "K",
+      1024
+     ]
+    }
+   ],
+   "outputs": [
+    {
+     "name": "span_logits",
+     "dtype": "float32",
+     "shape": [
+      "N",
+      "K1"
+     ]
+    }
+   ],
+   "opset": 17,
+   "operators": [],
+   "variants": {
+    "int8": [
+     "onnx/span-int8.onnx"
+    ]
+   },
+   "batch": true,
+   "replaceable": true,
+   "lazy": false
+  },
+  "srl_roles": {
+   "files": [
+    "onnx/srl_roles.onnx"
+   ],
+   "inputs": [
+    {
+     "name": "words",
+     "dtype": "float32",
+     "shape": [
+      "F",
+      "L",
+      256
+     ]
+    },
+    {
+     "name": "pred",
+     "dtype": "int64",
+     "shape": [
+      "F"
+     ]
+    },
+    {
+     "name": "mask",
+     "dtype": "bool",
+     "shape": [
+      "F",
+      "L"
+     ]
+    }
+   ],
+   "outputs": [
+    {
+     "name": "roles",
+     "dtype": "float32",
+     "shape": [
+      "F",
+      "L",
+      42
+     ]
+    }
+   ],
+   "opset": 17,
+   "operators": [],
+   "variants": {
+    "int8": [
+     "onnx/srl_roles-int8.onnx"
+    ]
+   },
+   "batch": true,
+   "replaceable": false,
+   "lazy": false
+  },
+  "type_label": {
+   "files": [
+    "onnx/type_label.onnx",
+    "onnx/plain.onnx.data",
+    "onnx/type_label.onnx.data"
+   ],
+   "inputs": [
+    {
+     "name": "label_ids",
+     "dtype": "int64",
+     "shape": [
+      "K",
+      "L"
+     ]
+    },
+    {
+     "name": "label_mask",
+     "dtype": "int64",
+     "shape": [
+      "K",
+      "L"
+     ]
+    }
+   ],
+   "outputs": [
+    {
+     "name": "label_emb",
+     "dtype": "float32",
+     "shape": [
+      "K",
+      1024
+     ]
+    }
+   ],
+   "opset": 17,
+   "operators": [
+    "com.microsoft.MatMulNBits"
+   ],
+   "variants": {
+    "fp16": [
+     "onnx/type_label-fp16.onnx"
+    ],
+    "q8e": [
+     "onnx/type_label-q8e.onnx",
+     "onnx/plain-q8e.onnx.data",
+     "onnx/type_label-q8e.onnx.data"
+    ]
+   },
+   "batch": true,
+   "replaceable": false,
+   "lazy": false
+  },
+  "verifier": {
+   "files": [
+    "onnx/verifier.onnx",
+    "onnx/plain.onnx.data",
+    "onnx/verifier.onnx.data"
+   ],
+   "inputs": [
+    {
+     "name": "ids",
+     "dtype": "int64",
+     "shape": [
+      "B",
+      "T"
+     ]
+    },
+    {
+     "name": "mask",
+     "dtype": "int64",
+     "shape": [
+      "B",
+      "T"
+     ]
+    },
+    {
+     "name": "men_pos",
+     "dtype": "int64",
+     "shape": [
+      "M"
+     ]
+    },
+    {
+     "name": "men_ent",
+     "dtype": "int64",
+     "shape": [
+      "M"
+     ]
+    },
+    {
+     "name": "ent_ids",
+     "dtype": "int64",
+     "shape": [
+      "E"
+     ]
+    },
+    {
+     "name": "pair_h",
+     "dtype": "int64",
+     "shape": [
+      "P"
+     ]
+    },
+    {
+     "name": "pair_t",
+     "dtype": "int64",
+     "shape": [
+      "P"
+     ]
+    },
+    {
+     "name": "pair_win",
+     "dtype": "int64",
+     "shape": [
+      "P"
+     ]
+    },
+    {
+     "name": "seg_a",
+     "dtype": "int64",
+     "shape": [
+      "P"
+     ]
+    },
+    {
+     "name": "seg_b",
+     "dtype": "int64",
+     "shape": [
+      "P"
+     ]
+    }
+   ],
+   "outputs": [
+    {
+     "name": "logits",
+     "dtype": "float32",
+     "shape": [
+      "P",
+      8
+     ]
+    }
+   ],
+   "opset": 17,
+   "operators": [
+    "com.microsoft.MatMulNBits"
+   ],
+   "variants": {
+    "q8e": [
+     "onnx/verifier-q8e.onnx",
+     "onnx/plain-q8e.onnx.data",
+     "onnx/verifier-q8e.onnx.data"
+    ]
+   },
+   "batch": true,
+   "replaceable": false,
+   "lazy": false
+  }
+ },
+ "precision": {
+  "default_chain": [
+   "q8e",
+   "int8",
+   "fp16"
+  ]
+ },
+ "components": {
+  "verifier": {
+   "form": "v3",
+   "graph": "verifier",
+   "threshold": 0.6,
+   "floor": 3.0,
+   "veto": 0.0,
+   "open_threshold": 0.2,
+   "speakers": "margin",
+   "scope": "trained",
+   "budget": 448,
+   "cap": 256,
+   "max_pass": 1024,
+   "verdicts": [
+    "supported",
+    "not_supported",
+    "negated",
+    "hypothetical",
+    "planned",
+    "desired",
+    "questioned",
+    "reported"
+   ],
+   "meta_file": "onnx/verifier_meta.json"
+  },
+  "open_facts": {
+   "filter": "verifier"
+  },
+  "trim_articles": true,
+  "drop_proforms": "off"
+ },
+ "calibration": {
+  "span_offset": -3.5,
+  "rel_offset": 1.0,
+  "rel_offsets": {
+   "applies to jurisdiction": 1.5,
+   "author": 0.0,
+   "basin country": 1.5,
+   "capital": -1.0,
+   "capital of": 0.5,
+   "cast member": 0.5,
+   "chairman": 0.0,
+   "characters": 0.5,
+   "child organization or unit": 0.0,
+   "composer": 0.5,
+   "contains the administrative territorial entity": 0.5,
+   "country of citizenship": 0.5,
+   "country of origin": 0.0,
+   "creator": -1.0,
+   "date of death": -0.5,
+   "developer": 0.5,
+   "director": 0.0,
+   "educated at": 0.0,
+   "employer": 0.5,
+   "end time": 0.5,
+   "ethnic group": -0.5,
+   "followed by": -2.0,
+   "follows": 0.0,
+   "head of government": -0.5,
+   "head of state": 0.0,
+   "headquarters location": -1.0,
+   "inception": 0.5,
+   "instance of": 0.5,
+   "languages spoken, written or signed": -2.0,
+   "league or competition": 1.5,
+   "legislative body": 0.0,
+   "located in or next to body of water": 1.5,
+   "located in the administrative territorial entity": 1.5,
+   "located in/on physical feature": 2.0,
+   "location of formation": 0.0,
+   "member of": 0.5,
+   "member of political party": 0.0,
+   "military branch": 0.5,
+   "mother": 0.0,
+   "mouth of the watercourse": 1.5,
+   "notable work": 0.5,
+   "official language": 0.0,
+   "operator": 0.0,
+   "original broadcaster": 0.0,
+   "parent organization or unit": 0.0,
+   "parent taxon": 2.0,
+   "part of": 0.5,
+   "part of the series": -0.5,
+   "participant": 0.0,
+   "participant in": 0.5,
+   "participated in conflict": 0.5,
+   "place of birth": 0.5,
+   "place of death": 0.0,
+   "platform": 0.0,
+   "point in time": 0.5,
+   "present in work": 0.5,
+   "producer": 0.0,
+   "product or material produced": -1.0,
+   "production company": -0.5,
+   "publication date": 0.5,
+   "publisher": 0.0,
+   "religion or worldview": 0.5,
+   "screenwriter": 0.0,
+   "sibling": 0.5,
+   "start time": 0.0,
+   "subclass of": -2.0,
+   "work location": 0.0
+  },
+  "unseen_offset": -2.0,
+  "offset": 0.0,
+  "rel_top": 4,
+  "ent_o_bias": 0.0,
+  "coref_link_bias": -0.5,
+  "entity_coref": "none"
+ },
+ "label_bank": {
+  "file": "label_bank.json",
+  "deprecated_marker": "DEPRECATED"
+ },
+ "requires": [
+  "verifier/v3"
+ ],
+ "optional": [
+  "open_facts/1"
+ ],
+ "targets": {
+  "native": true,
+  "web": true
+ }
+}

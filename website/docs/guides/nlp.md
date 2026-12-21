@@ -7,8 +7,8 @@ and a sentence-level dialog-act classification — already decoded into typed
 Rust structs, with provider-side tokenization, chunking, and label mapping
 handled for you.
 
-`local/onnx` is the only provider that ships `NlpModel`, and it serves two
-generations of the kniv family. Which one you get follows from the model repo,
+`local/onnx` is the only provider that ships `NlpModel`, and it serves three
+generations of the kniv family (kniv v8 has [its own section](#kniv-v8)). Which one you get follows from the model repo,
 so a catalog entry is the only thing that changes:
 
 | | **kniv v1 cascade** | **kniv v7** |
@@ -393,6 +393,72 @@ listing everything. The INT8 graphs use dynamic per-channel quantisation and
 run on CPU — on a GPU, use `"variant": "fp16"`, since CUDA would run the INT8
 graphs through its own CPU fallback.
 
+## kniv v8
+
+kniv v8 releases, `dragonscale-ai/kniv-v8-{tiny,small,medium,large,xlarge-u,xlarge-d}-en`
+at revisions `v8.0`, `v8.1`, `v8.1.1` and `main`, run on kniv's own runtime,
+carried in this crate as a pinned copy until kniv is published. Over v7 they
+add a fact verifier, open (schema-free) facts, route graphs for relations the
+model never saw, typed values and a `q8e` precision.
+
+A v8 result fills every field a v7 result fills, so code written for v7 reads
+it unchanged: `tokens`, `sentences`, `frames`, `speech_acts`, `entities` and
+`windows`, with window-local entity indices in each fact. Dialog-act labels
+are there, without their scores.
+
+What the projection has no field for (open facts, the verifier's probability
+and verdict, evidence spans, typed values, warnings, the model identity) is in
+kniv's own output, schema 1.0, returned as JSON when asked for:
+
+```rust
+let request = NlpRequest::new(text, NlpTasks::ALL)
+    .with_schema(&schema)
+    .with_document(true)
+    .with_reference_date("2026-12-20"); // resolves relative times in typed values
+let result = model.analyze(vec![request]).await?.remove(0);
+let doc = result.document.expect("asked for");
+for fact in doc["facts"].as_array().into_iter().flatten() {
+    println!("{} {}", fact["relation"], fact["verifier"]);
+}
+```
+
+`document` is `None` for v1 and v7, and for v8 unless asked for.
+
+The v8 settings can be overridden per request through
+`NlpCalibrationOverrides`: `verifier`, `drop_proforms`, `span_boost`,
+`trim_articles` and `open_facts`, besides the shared `unseen_offset`,
+`span_offset`, `coref_link_bias` and `entity_coref`. A v1 or v7 model rejects
+the v8-only ones. `rel_offsets` and `ent_o_bias` have no v8 equivalent and are
+rejected there. `verifier` turns the fact verifier off, or replaces some of
+its thresholds:
+
+```rust
+use uni_xervo::traits::{NlpCalibrationOverrides, NlpVerifierOverride, NlpVerifierPatch};
+
+let mut strict = NlpCalibrationOverrides::default();
+strict.verifier = Some(NlpVerifierOverride::patch(
+    NlpVerifierPatch::default().with_threshold(0.7).with_veto(0.2),
+));
+let mut unverified = NlpCalibrationOverrides::default();
+unverified.verifier = Some(NlpVerifierOverride::Off);
+```
+
+A request's schema is sent only where it is read: relations when facts are
+asked for (`FACTS`, the document, or `open_facts`), entity types when
+entities are (`ENTITIES`, which `FACTS` implies, the document, or
+`open_facts`). A request for linguistic layers alone runs no relation graph.
+`with_reference_date` must be an ISO date (`2026-12-20`); it is checked before
+any inference, whether or not the document is asked for.
+
+v8 runs on the CPU only (`active_execution_providers()` is `["cpu"]`):
+accelerators were slower and changed facts. Requests run on the blocking pool,
+`max_concurrent` at a time per loaded model, and share one label-embedding
+cache, so a schema's labels are embedded once. A request whose caller stops
+waiting (a timeout, or a failed request beside it in one `analyze` call)
+stops at its next graph call, and its slot is free once it has stopped.
+`revision()` reports the commit the release was loaded from and `precision()`
+the precision chain.
+
 ## Label vocabularies
 
 The model decodes against fixed per-head vocabularies, exposed directly so you
@@ -456,16 +522,37 @@ The v1 cascade:
 }
 ```
 
-The generation is inferred from the repo — a repo whose
-`onnx/onnx_meta.json` is a v7 metadata file (it carries `graphs` and
-`word_pool`) is v7 — and `"generation": "v1" | "v7"` pins it explicitly. The
+kniv v8:
+
+```json
+{
+  "alias": "nlp/kniv-v8",
+  "task": "nlp",
+  "provider_id": "local/onnx",
+  "model_id": "dragonscale-ai/kniv-v8-small-en",
+  "revision": "v8.1.1",
+  "warmup": "background",
+  "options": {
+    "variant": "q8e,int8,fp16",
+    "intra_op_num_threads": 4,
+    "max_concurrent": 2
+  }
+}
+```
+
+The generation is inferred from the repo — a release with `kniv.json` or
+`kniv_v8/__init__.py` is v8; otherwise one whose `onnx/onnx_meta.json` is a v7
+metadata file (it carries `graphs` and `word_pool`) is v7 — and
+`"generation": "v1" | "v7" | "v8"` pins it explicitly. The
 file's contents decide, not its name: some v1 cascade releases ship an
 `onnx/onnx_meta.json` of their own describing their single `cascade.onnx`
 graph, and those are still v1. The option sets do not overlap: `onnx_path`,
 `label_maps_path` and `max_seq_len` are v1-only (v7 reads its graph set and
 window size from `onnx_meta.json`), while `variant`, `calibration_path` and
-`label_bank_path` are v7-only. Mixing them is rejected at catalog registration, before anything
-is downloaded.
+`label_bank_path` are v7-only. v8 takes `variant` too, and its own
+`batch_windows`, `verify_files`, `max_concurrent` and `label_cache_entries`;
+the v1 keys and v7's file keys are rejected with it. Mixing them is rejected
+at catalog registration, before anything is downloaded.
 
 `variant` is a *fallback chain*, not a suffix: `"int8,fp16"` means "INT8 if
 this graph publishes it, else FP16, else fp32". That is how the documented

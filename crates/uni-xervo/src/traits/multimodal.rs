@@ -125,7 +125,11 @@ mod tests {
 /// raw container bytes for HTTP handlers, and pre-decoded PCM for in-process
 /// audio capture. Local-file ingest is the caller's responsibility — uni-xervo
 /// providers do not perform file I/O, matching the [`ImageInput`] design.
+///
+/// `#[non_exhaustive]`: a `match` on it outside this crate needs a wildcard
+/// arm, so a new input shape is not a breaking change.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub enum AudioInput {
     /// Raw container bytes (e.g. WAV, MP3, FLAC). The provider decides how to
     /// decode based on `media_type`.
@@ -146,13 +150,40 @@ pub enum AudioInput {
     },
 }
 
+/// A video input to a multimodal embedding model.
+///
+/// As with images and audio, providers do no file I/O: the caller loads the
+/// bytes.
+///
+/// `#[non_exhaustive]`: a `match` on it outside this crate needs a wildcard
+/// arm, so a new input shape is not a breaking change.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub enum VideoInput {
+    /// Raw container bytes (for example MP4) with a MIME type such as
+    /// `"video/mp4"`.
+    Bytes {
+        /// Video payload bytes in container format.
+        data: Vec<u8>,
+        /// MIME type indicating the container format (e.g. `"video/mp4"`).
+        media_type: String,
+    },
+    /// A URL the provider passes to the server.
+    Url(String),
+}
+
 /// One block of input to a [`MultimodalEmbeddingModel`].
 ///
 /// Distinct from [`ContentBlock`](crate::traits::ContentBlock) — that type
 /// is for conversational generation contexts and only carries text + image.
-/// This type extends to audio for use cases like Cohere Embed v4 and Gemini
-/// Embedding 2 that produce a single embedding spanning multiple modalities.
+/// This type extends to audio and video for use cases like Cohere Embed v4
+/// and Gemini Embedding 2 that produce a single embedding spanning multiple
+/// modalities.
+///
+/// The enum is `#[non_exhaustive]`: a `match` on it outside this crate needs
+/// a wildcard arm, so adding a modality later is not a breaking change.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub enum MultimodalBlock {
     /// Plain text content.
     Text(String),
@@ -160,6 +191,20 @@ pub enum MultimodalBlock {
     Image(ImageInput),
     /// An audio input.
     Audio(AudioInput),
+    /// A video input.
+    Video(VideoInput),
+}
+
+impl MultimodalBlock {
+    /// The [`Modality`] this block carries.
+    pub fn modality(&self) -> Modality {
+        match self {
+            MultimodalBlock::Text(_) => Modality::Text,
+            MultimodalBlock::Image(_) => Modality::Image,
+            MultimodalBlock::Audio(_) => Modality::Audio,
+            MultimodalBlock::Video(_) => Modality::Video,
+        }
+    }
 }
 
 /// A heterogeneous input to a [`MultimodalEmbeddingModel`].

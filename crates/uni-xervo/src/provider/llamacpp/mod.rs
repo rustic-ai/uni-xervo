@@ -8,6 +8,7 @@
 //! | task | module | endpoint |
 //! |------|--------|----------|
 //! | [`ModelTask::Embed`] | [`embed`] | `POST /v1/embeddings` + native `/tokenize` |
+//! | [`ModelTask::EmbedMultimodal`] | [`embed_multimodal`] | `POST /v1/embeddings` with typed content parts |
 //! | [`ModelTask::Generate`] | [`chat`] | `POST /v1/chat/completions` |
 //! | [`ModelTask::Rerank`] | [`rerank`] | `POST /v1/rerank` |
 //! | [`ModelTask::DocumentExtract`] | [`docs`] | `POST /v1/chat/completions` |
@@ -25,21 +26,44 @@
 //! # Input length
 //!
 //! `llama-server` never silently truncates. A prompt that does not fit the
-//! physical batch (`--ubatch-size`) or the context window (`--ctx-size`) is
-//! rejected with an HTTP error, which [`map_llamacpp_status`] turns into a
-//! non-retryable [`RuntimeError::InferenceError`] naming the remedy. That is a
-//! deterministic configuration problem rather than a server outage, so these
-//! rejections are also kept off the circuit breaker — see
-//! [`embed::LlamaCppEmbeddingModel::embed`].
+//! physical batch (`--ubatch-size`) or one slot's share of the context window
+//! (`--ctx-size` divided by `--parallel`) is rejected with an HTTP error, which
+//! [`map_llamacpp_status`] turns into a non-retryable
+//! [`RuntimeError::InferenceError`] naming the remedy.
+//!
+//! # Errors, retries and the circuit breaker
+//!
+//! Every task follows one rule, applied by [`call_through_breaker`]: an error
+//! counts against the circuit breaker exactly when it is retryable.
+//!
+//! | outcome | error | retried | counted |
+//! |---------|-------|---------|---------|
+//! | timeout, HTTP 408 | [`RuntimeError::Timeout`] | yes | yes |
+//! | connection refused or reset | [`RuntimeError::Unavailable`] | yes | yes |
+//! | HTTP 429 | [`RuntimeError::RateLimited`] | yes | yes |
+//! | other 5xx | [`RuntimeError::Unavailable`] | yes | yes |
+//! | input too long, media the server cannot use (any status, matched by message) | [`RuntimeError::InferenceError`] with the server's message | no | no |
+//! | HTTP 401, 403 | [`RuntimeError::Unauthorized`] | no | no |
+//! | any other 4xx, including 413 | [`RuntimeError::ApiError`] with the server's message | no | no |
+//!
+//! The deterministic 5xx bodies are "too large to process", "is not
+//! supported" (media sent to a server without `--mmproj`, or an endpoint the
+//! server was not started for), "Failed to load image or audio file" and
+//! "Failed to download image" (a media URL that answers 404, image or video).
+//! The same request fails the same way every time, so retrying them, or
+//! letting them open the breaker for valid requests, would only hide the
+//! cause.
 
 mod chat;
 mod docs;
 mod embed;
+mod embed_multimodal;
 mod rerank;
 
 pub use chat::LlamaCppGeneratorModel;
 pub use docs::LlamaCppDocumentExtractor;
 pub use embed::LlamaCppEmbeddingModel;
+pub use embed_multimodal::LlamaCppMultimodalEmbeddingModel;
 pub use rerank::LlamaCppRerankerModel;
 
 use crate::api::{ModelAliasSpec, ModelTask};
@@ -47,7 +71,7 @@ use crate::error::{Result, RuntimeError};
 use crate::provider::remote_common::RemoteProviderBase;
 use crate::traits::{
     DocumentExtractionModel, EmbeddingModel, GeneratorModel, LoadedModelHandle, ModelProvider,
-    ProviderCapabilities, ProviderHealth, RerankerModel,
+    MultimodalEmbeddingModel, ProviderCapabilities, ProviderHealth, RerankerModel,
 };
 use async_trait::async_trait;
 use reqwest::Client;
@@ -112,6 +136,7 @@ impl ModelProvider for RemoteLlamaCppProvider {
                 ModelTask::Generate,
                 ModelTask::Rerank,
                 ModelTask::DocumentExtract,
+                ModelTask::EmbedMultimodal,
             ],
         }
     }
@@ -126,6 +151,17 @@ impl ModelProvider for RemoteLlamaCppProvider {
                     embed::EmbedConfig::from_options(&spec.options)?,
                 );
                 let handle: Arc<dyn EmbeddingModel> = Arc::new(model);
+                Ok(Arc::new(handle) as LoadedModelHandle)
+            }
+            ModelTask::EmbedMultimodal => {
+                let model = embed_multimodal::LlamaCppMultimodalEmbeddingModel::new(
+                    self.base.client.clone(),
+                    self.base.circuit_breaker_for(spec),
+                    spec.model_id.clone(),
+                    spec.alias.clone(),
+                    embed_multimodal::EmbedMultimodalConfig::from_options(&spec.options)?,
+                );
+                let handle: Arc<dyn MultimodalEmbeddingModel> = Arc::new(model);
                 Ok(Arc::new(handle) as LoadedModelHandle)
             }
             ModelTask::Generate => {
@@ -361,15 +397,26 @@ pub(crate) async fn post_json(
 /// Classification of a llama.cpp error body.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LlamaCppErrorKind {
-    /// Prompt longer than the physical batch (`--ubatch-size`); HTTP 500 in
-    /// current builds.
+    /// Prompt longer than the physical batch (`--ubatch-size`); HTTP 500
+    /// "input (N tokens) is too large to process" on build 13368.
     InputTooLarge,
-    /// Prompt longer than the context window (`--ctx-size`).
+    /// Prompt longer than one slot's context (`--ctx-size` / `--parallel`);
+    /// HTTP 400 `exceed_context_size_error` "input (N tokens) is larger than
+    /// the max context size (M tokens)" on build 13368. Older builds used the
+    /// type `exceed_context_size` and the text "exceeds the available context
+    /// size".
     ExceedsContext,
     /// The endpoint exists but this server process was not started with the
     /// flag that enables it — `/rerank` without `--reranking`, for instance.
-    /// HTTP 501 in current builds.
+    /// HTTP 501 in current builds. Also an image, audio or video part sent to
+    /// a server started without `--mmproj`, which current builds answer with
+    /// HTTP 500 "image input is not supported".
     NotSupported,
+    /// A media part the server could not load: bytes it cannot decode (HTTP
+    /// 500 "Failed to load image or audio file") or a media URL it could not
+    /// download (HTTP 500 "Failed to download image", for images and video
+    /// alike). The same input fails every time.
+    MediaRejected,
     /// Anything else.
     Other,
 }
@@ -395,12 +442,20 @@ pub(crate) fn classify_error_body(body: &str) -> (LlamaCppErrorKind, String) {
     let lower = message.to_ascii_lowercase();
     let kind = if lower.contains("too large to process") {
         LlamaCppErrorKind::InputTooLarge
-    } else if err_type == "exceed_context_size"
+    } else if err_type.starts_with("exceed_context_size")
+        || lower.contains("larger than the max context size")
         || lower.contains("exceeds the available context size")
     {
         LlamaCppErrorKind::ExceedsContext
-    } else if err_type == "not_supported_error" || lower.contains("does not support") {
+    } else if err_type == "not_supported_error"
+        || lower.contains("does not support")
+        || lower.contains("is not supported")
+    {
         LlamaCppErrorKind::NotSupported
+    } else if lower.contains("failed to load image or audio")
+        || lower.contains("failed to download")
+    {
+        LlamaCppErrorKind::MediaRejected
     } else {
         LlamaCppErrorKind::Other
     };
@@ -409,18 +464,25 @@ pub(crate) fn classify_error_body(body: &str) -> (LlamaCppErrorKind, String) {
 
 /// Map a non-2xx llama.cpp response to a [`RuntimeError`].
 ///
-/// Two families of rejection are deterministic configuration problems rather
-/// than outages, so both become [`RuntimeError::InferenceError`] — not
-/// retryable and not counted against the circuit breaker — regardless of the
-/// HTTP status the server chose:
+/// Deterministic rejections become [`RuntimeError::InferenceError`] carrying
+/// the server's message, whatever HTTP status the server chose — not
+/// retryable and not counted against the circuit breaker:
 ///
-/// - **Input size**: the server's `--ubatch-size`/`--ctx-size` is smaller than
-///   the request. `token_budget` names the offending option when the task has
-///   one; without it the advice can only point at the server's own flags.
-/// - **Endpoint not enabled**: the route exists but the process was started
-///   without the flag that activates it, which current builds report as HTTP
-///   501. Retrying cannot help — the server has to be restarted — and the
-///   message already names the flag, so it is passed through verbatim.
+/// - **Input size**: the input is longer than `--ubatch-size` or than one
+///   slot's context (`--ctx-size` / `--parallel`). `token_budget` names the
+///   offending option when the task has one; without it the advice can only
+///   point at the server's own flags.
+/// - **Not supported**: the route exists but the process was started without
+///   the flag that activates it, or a media part reached a server without
+///   `--mmproj`. The message already names the flag, so it is kept verbatim.
+/// - **Media rejected**: media bytes the server cannot decode, or a media URL
+///   it could not download.
+///
+/// Everything else maps by status: 408 → [`RuntimeError::Timeout`], 429 →
+/// [`RuntimeError::RateLimited`], 401/403 → [`RuntimeError::Unauthorized`],
+/// other 5xx → [`RuntimeError::Unavailable`], and any other 4xx →
+/// [`RuntimeError::ApiError`] with the server's message. A 413 names the
+/// remedies, since llama-server itself sets no body-size limit.
 pub(crate) fn map_llamacpp_status(
     status: u16,
     body: &str,
@@ -432,14 +494,16 @@ pub(crate) fn map_llamacpp_status(
             match token_budget {
                 Some(max_input_tokens) => RuntimeError::InferenceError(format!(
                     "llama.cpp server rejected the input length ({}); max_input_tokens={} is \
-                     larger than the server allows — lower max_input_tokens or start \
-                     llama-server with --ubatch-size and --ctx-size of at least that many tokens",
+                     larger than the server allows — lower max_input_tokens, or start \
+                     llama-server so that both --ubatch-size and --ctx-size divided by \
+                     --parallel are at least that many tokens",
                     message, max_input_tokens
                 )),
                 None => RuntimeError::InferenceError(format!(
                     "llama.cpp server rejected the input length ({}); the request does not fit \
                      the server's limits — send less input, or start llama-server with a larger \
-                     --ctx-size and --ubatch-size",
+                     --ubatch-size and a larger --ctx-size per slot (--ctx-size divided by \
+                     --parallel)",
                     message
                 )),
             }
@@ -448,21 +512,94 @@ pub(crate) fn map_llamacpp_status(
             "llama.cpp server rejected the request: {}",
             message
         )),
+        LlamaCppErrorKind::MediaRejected => RuntimeError::InferenceError(format!(
+            "llama.cpp server could not load a media input: {}",
+            message
+        )),
         LlamaCppErrorKind::Other => match status {
+            408 => RuntimeError::Timeout,
             429 => RuntimeError::RateLimited,
             401 | 403 => RuntimeError::Unauthorized,
+            413 => RuntimeError::ApiError(format!(
+                "llama.cpp request body too large (HTTP 413: {}); lower max_batch_inputs or \
+                 send smaller media, or raise the body-size limit of the proxy in front of \
+                 llama-server",
+                message
+            )),
             500..=599 => RuntimeError::Unavailable,
             _ => RuntimeError::ApiError(format!("llama.cpp API error: {}: {}", status, message)),
         },
     }
 }
 
-/// Map a reqwest transport error.
+/// Map a reqwest transport error. A timeout stays [`RuntimeError::Timeout`];
+/// a refused, reset or dropped connection is [`RuntimeError::Unavailable`] —
+/// the server is down or restarting, which a retry can outlast. Anything else
+/// (a malformed URL, for instance) is a non-retryable
+/// [`RuntimeError::ApiError`].
 fn map_reqwest_error(e: reqwest::Error) -> RuntimeError {
     if e.is_timeout() {
         RuntimeError::Timeout
+    } else if e.is_connect() || e.is_request() {
+        RuntimeError::Unavailable
     } else {
         RuntimeError::ApiError(e.to_string())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Breaker and retry rule (shared by every task)
+// ---------------------------------------------------------------------------
+
+/// `true` when `e` counts against the circuit breaker: exactly the retryable
+/// errors ([`RuntimeError::Timeout`], [`RuntimeError::Unavailable`],
+/// [`RuntimeError::RateLimited`]). Deterministic rejections — every other
+/// 4xx, recognised deterministic 5xx bodies, malformed responses — say
+/// nothing about the server's health, so they must not open the breaker for
+/// the valid requests that follow.
+pub(crate) fn counts_against_breaker(e: &RuntimeError) -> bool {
+    matches!(
+        e,
+        RuntimeError::Timeout | RuntimeError::Unavailable | RuntimeError::RateLimited
+    )
+}
+
+/// Run one unit of work through `cb` under the shared rule
+/// ([`counts_against_breaker`]). An error that does not count is returned
+/// from the breaker closure as `Ok(Err(..))`, so the breaker records a
+/// success, and is flattened here.
+pub(crate) async fn call_through_breaker<F, Fut, T>(
+    cb: &crate::reliability::CircuitBreakerWrapper,
+    f: F,
+) -> Result<T>
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = Result<T>>,
+{
+    cb.call(move || async move {
+        match f().await {
+            Err(e) if !counts_against_breaker(&e) => Ok(Err(e)),
+            other => other.map(Ok),
+        }
+    })
+    .await?
+}
+
+/// Add which inputs a failing chunk covered to an error that carries a
+/// message: "inputs `start`..`end` of `total`" (zero-based, end exclusive).
+/// Errors without a message (`Timeout`, `Unavailable`, …) are returned
+/// unchanged, so their kind and retryability never change.
+pub(crate) fn with_chunk_context(
+    e: RuntimeError,
+    start: usize,
+    end: usize,
+    total: usize,
+) -> RuntimeError {
+    let context = |m: String| format!("{} (inputs {}..{} of {})", m, start, end, total);
+    match e {
+        RuntimeError::ApiError(m) => RuntimeError::ApiError(context(m)),
+        RuntimeError::InferenceError(m) => RuntimeError::InferenceError(context(m)),
+        other => other,
     }
 }
 
@@ -514,7 +651,8 @@ mod tests {
                 ModelTask::Embed,
                 ModelTask::Generate,
                 ModelTask::Rerank,
-                ModelTask::DocumentExtract
+                ModelTask::DocumentExtract,
+                ModelTask::EmbedMultimodal
             ]
         );
         assert!(matches!(p.health().await, ProviderHealth::Healthy));
@@ -562,6 +700,48 @@ mod tests {
             .unwrap();
         let model = handle.downcast_ref::<Arc<dyn GeneratorModel>>().unwrap();
         assert_eq!(model.model_id(), "smolvlm");
+    }
+
+    #[tokio::test]
+    async fn load_embed_multimodal_yields_a_multimodal_embedder_handle() {
+        use crate::traits::Modality;
+        let p = RemoteLlamaCppProvider::new();
+        let handle = p
+            .load(&spec(
+                "embed-mm/eg2",
+                ModelTask::EmbedMultimodal,
+                "embeddinggemma-2",
+                json!({
+                    "base_url": "http://127.0.0.1:8081/v1",
+                    "embedding_dimensions": 768,
+                    "output_dimensions": 256,
+                    "modalities": ["text", "image"]
+                }),
+            ))
+            .await
+            .unwrap();
+        let model = handle
+            .downcast_ref::<Arc<dyn MultimodalEmbeddingModel>>()
+            .unwrap();
+        assert_eq!(model.model_id(), "embeddinggemma-2");
+        assert_eq!(model.dimensions(), 256);
+        assert_eq!(
+            model.supported_modalities(),
+            &[Modality::Text, Modality::Image]
+        );
+
+        // Missing width fails at load too.
+        let err = p
+            .load(&spec(
+                "embed-mm/eg2",
+                ModelTask::EmbedMultimodal,
+                "embeddinggemma-2",
+                json!({ "base_url": "http://127.0.0.1:8081/v1" }),
+            ))
+            .await
+            .err()
+            .unwrap();
+        assert!(err.to_string().contains("embedding_dimensions"), "{err}");
     }
 
     #[tokio::test]
@@ -744,22 +924,45 @@ mod tests {
 
     // --- error mapping ------------------------------------------------------
 
+    // Bodies recorded from llama-server build 13368 (Homebrew, macOS arm64)
+    // with EmbeddingGemma 2 Q8_0.
+    const CTX_OVERFLOW_B13368: &str = r#"{"error":{"code":400,"message":"input (1702 tokens) is larger than the max context size (512 tokens). skipping","type":"exceed_context_size_error","n_prompt_tokens":1702,"n_ctx":512}}"#;
+    const TOO_LARGE_B13368: &str = r#"{"error":{"code":500,"message":"input (3002 tokens) is too large to process. increase the physical batch size (current batch size: 2048)","type":"server_error"}}"#;
+    const DOWNLOAD_FAILED_B13368: &str =
+        r#"{"error":{"code":500,"message":"Failed to download image","type":"server_error"}}"#;
+    const PRIVATE_HOST_B13368: &str = r#"{"error":{"code":400,"message":"host is not a public address: 127.0.0.1","type":"invalid_request_error"}}"#;
+    const UNRESOLVABLE_B13368: &str = r#"{"error":{"code":400,"message":"cannot resolve host: nonexistent-host.invalid","type":"invalid_request_error"}}"#;
+    const UNSUPPORTED_PART_B13368: &str = r#"{"error":{"code":400,"message":"unsupported content[].type","type":"invalid_request_error"}}"#;
+
     #[test]
     fn classify_error_bodies() {
-        let too_large = r#"{"error":{"code":500,"message":"input is too large to process. increase the physical batch size","type":"server_error"}}"#;
+        let too_large = TOO_LARGE_B13368;
         let (k, m) = classify_error_body(too_large);
         assert_eq!(k, LlamaCppErrorKind::InputTooLarge);
-        assert!(m.starts_with("input is too large"));
+        assert!(m.starts_with("input (3002 tokens) is too large"), "{m}");
 
-        let ctx_type =
-            r#"{"error":{"code":400,"message":"whatever","type":"exceed_context_size"}}"#;
+        // Recorded from llama-server build 13368 (`-c 1024 --parallel 2`, so
+        // 512 tokens per slot).
+        let (k, m) = classify_error_body(CTX_OVERFLOW_B13368);
+        assert_eq!(k, LlamaCppErrorKind::ExceedsContext);
+        assert!(m.contains("larger than the max context size"), "{m}");
+        // The message alone is enough, whatever the type says.
+        let ctx_msg_only = r#"{"error":{"code":400,"message":"input (1702 tokens) is larger than the max context size (512 tokens). skipping","type":"invalid_request_error"}}"#;
         assert_eq!(
-            classify_error_body(ctx_type).0,
+            classify_error_body(ctx_msg_only).0,
             LlamaCppErrorKind::ExceedsContext
         );
-        let ctx_msg = r#"{"error":{"message":"prompt exceeds the available context size. increase context size"}}"#;
+        // Older builds: type `exceed_context_size`, text "exceeds the
+        // available context size".
+        let legacy_type =
+            r#"{"error":{"code":400,"message":"whatever","type":"exceed_context_size"}}"#;
         assert_eq!(
-            classify_error_body(ctx_msg).0,
+            classify_error_body(legacy_type).0,
+            LlamaCppErrorKind::ExceedsContext
+        );
+        let legacy_msg = r#"{"error":{"message":"prompt exceeds the available context size. increase context size"}}"#;
+        assert_eq!(
+            classify_error_body(legacy_msg).0,
             LlamaCppErrorKind::ExceedsContext
         );
 
@@ -782,12 +985,25 @@ mod tests {
         assert!(!e.is_retryable());
         assert!(e.to_string().contains("max_input_tokens=512"), "{e}");
 
+        let e = map_llamacpp_status(400, CTX_OVERFLOW_B13368, Some(512));
+        assert!(matches!(e, RuntimeError::InferenceError(_)), "{e:?}");
+        assert!(!e.is_retryable());
+        assert!(!counts_against_breaker(&e));
+        let msg = e.to_string();
+        assert!(msg.contains("max_input_tokens=512"), "{msg}");
+        assert!(msg.contains("--parallel"), "{msg}");
+        assert!(msg.contains("1702 tokens"), "{msg}");
         let e = map_llamacpp_status(
             400,
             r#"{"error":{"type":"exceed_context_size","message":"x"}}"#,
             Some(512),
         );
         assert!(matches!(e, RuntimeError::InferenceError(_)), "{e:?}");
+
+        assert!(matches!(
+            map_llamacpp_status(408, "", Some(512)),
+            RuntimeError::Timeout
+        ));
 
         assert!(matches!(
             map_llamacpp_status(500, "boom", Some(512)),
@@ -829,6 +1045,137 @@ mod tests {
         assert!(!e.is_retryable(), "{e:?}");
         // The server's own advice is the useful part, so keep it.
         assert!(e.to_string().contains("--reranking"), "{e}");
+    }
+
+    /// Bodies recorded from llama-server build 13368: media sent to a server
+    /// without `--mmproj`, and media it cannot decode. Both are permanent, so
+    /// neither may be retried or count against the breaker.
+    #[test]
+    fn media_rejections_are_not_retryable() {
+        let no_mmproj = r#"{"error":{"code":500,"message":"image input is not supported - hint: if this is unexpected, you may need to provide the mmproj","type":"server_error"}}"#;
+        assert_eq!(
+            classify_error_body(no_mmproj).0,
+            LlamaCppErrorKind::NotSupported
+        );
+        let e = map_llamacpp_status(500, no_mmproj, None);
+        assert!(matches!(e, RuntimeError::InferenceError(_)), "{e:?}");
+        assert!(!e.is_retryable(), "{e:?}");
+        assert!(e.to_string().contains("mmproj"), "{e}");
+
+        let undecodable = r#"{"error":{"code":500,"message":"Failed to load image or audio file","type":"server_error"}}"#;
+        assert_eq!(
+            classify_error_body(undecodable).0,
+            LlamaCppErrorKind::MediaRejected
+        );
+        let e = map_llamacpp_status(500, undecodable, None);
+        assert!(matches!(e, RuntimeError::InferenceError(_)), "{e:?}");
+        assert!(!e.is_retryable(), "{e:?}");
+    }
+
+    /// A media URL that does not download is a plain 500 on build 13368, for
+    /// images and video alike; the server's message must survive.
+    #[test]
+    fn a_media_download_failure_keeps_the_message_and_is_not_retryable() {
+        assert_eq!(
+            classify_error_body(DOWNLOAD_FAILED_B13368).0,
+            LlamaCppErrorKind::MediaRejected
+        );
+        let e = map_llamacpp_status(500, DOWNLOAD_FAILED_B13368, None);
+        assert!(matches!(e, RuntimeError::InferenceError(_)), "{e:?}");
+        assert!(!e.is_retryable());
+        assert!(!counts_against_breaker(&e));
+        assert!(e.to_string().contains("Failed to download image"), "{e}");
+    }
+
+    #[test]
+    fn invalid_requests_keep_the_message_and_are_not_retryable() {
+        for (body, needle) in [
+            (PRIVATE_HOST_B13368, "host is not a public address"),
+            (UNRESOLVABLE_B13368, "cannot resolve host"),
+            (UNSUPPORTED_PART_B13368, "unsupported content[].type"),
+        ] {
+            let e = map_llamacpp_status(400, body, None);
+            assert!(matches!(e, RuntimeError::ApiError(_)), "{e:?}");
+            assert!(!e.is_retryable());
+            assert!(!counts_against_breaker(&e));
+            assert!(e.to_string().contains(needle), "{e}");
+        }
+    }
+
+    #[test]
+    fn a_413_names_max_batch_inputs_and_the_proxy_limit() {
+        let e = map_llamacpp_status(413, "<html>413 Request Entity Too Large</html>", None);
+        assert!(matches!(e, RuntimeError::ApiError(_)), "{e:?}");
+        assert!(!e.is_retryable());
+        assert!(!counts_against_breaker(&e));
+        let msg = e.to_string();
+        assert!(msg.contains("max_batch_inputs"), "{msg}");
+        assert!(msg.contains("proxy"), "{msg}");
+    }
+
+    #[test]
+    fn the_breaker_counts_exactly_the_retryable_errors() {
+        for e in [
+            RuntimeError::Timeout,
+            RuntimeError::Unavailable,
+            RuntimeError::RateLimited,
+        ] {
+            assert!(counts_against_breaker(&e), "{e:?}");
+            assert!(e.is_retryable(), "{e:?}");
+        }
+        for e in [
+            RuntimeError::InferenceError("x".into()),
+            RuntimeError::ApiError("x".into()),
+            RuntimeError::Unauthorized,
+            RuntimeError::Config("x".into()),
+        ] {
+            assert!(!counts_against_breaker(&e), "{e:?}");
+            assert!(!e.is_retryable(), "{e:?}");
+        }
+    }
+
+    #[test]
+    fn chunk_context_names_the_inputs_and_keeps_the_kind() {
+        let e = with_chunk_context(RuntimeError::InferenceError("boom".into()), 8, 16, 20);
+        assert!(matches!(e, RuntimeError::InferenceError(_)), "{e:?}");
+        assert!(e.to_string().contains("boom (inputs 8..16 of 20)"), "{e}");
+        let e = with_chunk_context(RuntimeError::ApiError("bad".into()), 0, 8, 9);
+        assert!(e.to_string().contains("inputs 0..8 of 9"), "{e}");
+        assert!(matches!(
+            with_chunk_context(RuntimeError::Unavailable, 0, 8, 9),
+            RuntimeError::Unavailable
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_refused_connection_is_unavailable_and_a_bad_url_is_not() {
+        // Bind and drop a listener so the port is very likely closed.
+        let port = {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            l.local_addr().unwrap().port()
+        };
+        let common = LlamaCppCommon::from_options(&json!({
+            "base_url": format!("http://127.0.0.1:{port}/v1"),
+            "request_timeout_secs": 5
+        }))
+        .unwrap();
+        let client = Client::new();
+        let e = post_json(
+            &client,
+            &common,
+            format!("http://127.0.0.1:{port}/v1/embeddings"),
+            &json!({}),
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(e, RuntimeError::Unavailable), "{e:?}");
+        assert!(counts_against_breaker(&e));
+
+        let e = post_json(&client, &common, "not a url".into(), &json!({}), None)
+            .await
+            .unwrap_err();
+        assert!(matches!(e, RuntimeError::ApiError(_)), "{e:?}");
     }
 
     #[test]

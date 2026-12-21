@@ -159,11 +159,22 @@ pub(crate) const BUNDLED_PROVIDERS: &[ProviderOptions] = &[
                     "tokenizer_base_url",
                     "max_input_tokens",
                     "embedding_dimensions",
+                    "output_dimensions",
+                    "max_batch_inputs",
                 ],
             ),
             task(ModelTask::Generate, &[]),
             task(ModelTask::Rerank, &[]),
             task(ModelTask::DocumentExtract, &["style"]),
+            task(
+                ModelTask::EmbedMultimodal,
+                &[
+                    "embedding_dimensions",
+                    "output_dimensions",
+                    "modalities",
+                    "max_batch_inputs",
+                ],
+            ),
         ],
     },
     ProviderOptions {
@@ -199,10 +210,16 @@ pub(crate) const BUNDLED_PROVIDERS: &[ProviderOptions] = &[
                     "onnx_path",
                     "label_maps_path",
                     "max_seq_len",
-                    // kniv v7 only.
+                    // kniv v7 and v8.
                     "variant",
+                    // kniv v7 only.
                     "calibration_path",
                     "label_bank_path",
+                    // kniv v8 only.
+                    "batch_windows",
+                    "verify_files",
+                    "max_concurrent",
+                    "label_cache_entries",
                 ],
             ),
             task(
@@ -441,35 +458,70 @@ fn as_object<'a>(
     }
 }
 
-/// Validate the kniv generation and reject options meant for the other one.
+/// Validate the kniv generation and reject options meant for another one.
 ///
-/// The two generations of the kniv NLP family take different options
-/// entirely: v1 names one graph and a 128-token cap, v7 reads its graph set
-/// and window size from `onnx/onnx_meta.json` and takes a precision variant
-/// instead. Mixing them is always a mistake, and catching it here means the
-/// error arrives before a multi-gigabyte download rather than after.
+/// The generations of the kniv NLP family take different options: v1 names
+/// one graph and a 128-token cap; v7 reads its graph set and window size
+/// from `onnx/onnx_meta.json` and takes a precision variant, a calibration
+/// file and a label bank; v8 reads everything from the release and takes a
+/// precision chain and execution settings. Mixing them is always a mistake,
+/// and catching it here means the error arrives before a multi-gigabyte
+/// download rather than after.
 fn validate_nlp_generation(provider_id: &str, map: &serde_json::Map<String, Value>) -> Result<()> {
     const V1_ONLY: [&str; 3] = ["onnx_path", "label_maps_path", "max_seq_len"];
+    // `variant` is v7 and v8; with a v8 marker in the release it is v8's.
     const V7_ONLY: [&str; 3] = ["variant", "calibration_path", "label_bank_path"];
+    const V7_FILES: [&str; 2] = ["calibration_path", "label_bank_path"];
+    const V8_ONLY: [&str; 4] = [
+        "batch_windows",
+        "verify_files",
+        "max_concurrent",
+        "label_cache_entries",
+    ];
 
     let generation = map.get("generation").and_then(Value::as_str);
     if let Some(g) = generation
-        && !matches!(g, "v1" | "v7")
+        && !matches!(g, "v1" | "v7" | "v8")
     {
         return Err(RuntimeError::Config(format!(
-            "Option 'generation' for provider '{provider_id}' must be one of: v1, v7"
+            "Option 'generation' for provider '{provider_id}' must be one of: v1, v7, v8"
         )));
     }
 
+    let declared_v8 = generation == Some("v8");
     let declared_v7 = generation == Some("v7");
     let declared_v1 = generation == Some("v1");
     let has_v7_key = V7_ONLY.iter().find(|k| map.contains_key(**k));
+    let has_v7_file = V7_FILES.iter().find(|k| map.contains_key(**k));
     let has_v1_key = V1_ONLY.iter().find(|k| map.contains_key(**k));
+    let has_v8_key = V8_ONLY.iter().find(|k| map.contains_key(**k));
 
     if let (Some(v7), Some(v1)) = (has_v7_key, has_v1_key) {
         return Err(RuntimeError::Config(format!(
             "Options '{v7}' (kniv v7) and '{v1}' (kniv v1 cascade) cannot both be set \
              for provider '{provider_id}'"
+        )));
+    }
+    if let Some(v8) = has_v8_key {
+        if let Some(other) = has_v1_key.or(has_v7_file) {
+            return Err(RuntimeError::Config(format!(
+                "Options '{v8}' (kniv v8) and '{other}' (an earlier kniv generation) cannot \
+                 both be set for provider '{provider_id}'"
+            )));
+        }
+        if declared_v1 || declared_v7 {
+            return Err(RuntimeError::Config(format!(
+                "Option '{v8}' applies to kniv v8 models only, and provider \
+                 '{provider_id}' declares \"generation\": \"{}\"",
+                generation.unwrap_or_default()
+            )));
+        }
+    }
+    if declared_v8 && let Some(other) = has_v1_key.or(has_v7_file) {
+        return Err(RuntimeError::Config(format!(
+            "Option '{other}' does not apply to a kniv v8 model for provider \
+             '{provider_id}'; v8 reads its graphs, calibration and label bank from \
+             the release"
         )));
     }
     if declared_v7 && let Some(v1) = has_v1_key {
@@ -700,6 +752,13 @@ fn require_absolute_http_url(
     Ok(())
 }
 
+/// Accepted `style` values for `remote/llamacpp` `document_extract`.
+///
+/// Kept in step with `doc_parse::style_from_str` by hand: that module is
+/// feature-gated on the providers that run a document VLM, and this validator
+/// is not.
+const LLAMACPP_DOC_STYLES: [&str; 3] = ["granite-docling", "mineru", "olmocr"];
+
 /// Validate `remote/llamacpp` options.
 ///
 /// `base_url` is required for every task: llama.cpp has no hosted default
@@ -707,8 +766,14 @@ fn require_absolute_http_url(
 ///
 /// `embed` additionally requires `max_input_tokens` and
 /// `embedding_dimensions` — there is no model-id → dimensions table, and the
-/// token budget drives the client-side truncation pre-pass. Those three keys
-/// are embed-only and rejected elsewhere, rather than silently ignored.
+/// token budget drives the client-side truncation pre-pass. Those keys are
+/// embed-only and rejected elsewhere, rather than silently ignored. `embed`
+/// also takes `output_dimensions` (a Matryoshka size, at most
+/// `embedding_dimensions`) and `max_batch_inputs` (inputs per request).
+///
+/// `embed_multimodal` requires `embedding_dimensions`, takes the same
+/// `output_dimensions` and `max_batch_inputs`, and takes `modalities`: a
+/// non-empty list of distinct `text`, `image`, `audio` and `video`.
 ///
 /// `document_extract` takes one optional key, `style`, naming the output
 /// dialect of the loaded document VLM so the right parser is applied. Its
@@ -720,19 +785,15 @@ fn require_absolute_http_url(
 /// depends on whether `llama-server` was started with `--mmproj` and the
 /// second follows from the request key this crate chooses. Both are properties
 /// of the server process or the wire call, not things the catalog can know.
-/// Accepted `style` values for `remote/llamacpp` `document_extract`.
-///
-/// Kept in step with `doc_parse::style_from_str` by hand: that module is
-/// feature-gated on the providers that run a document VLM, and this validator
-/// is not.
-const LLAMACPP_DOC_STYLES: [&str; 3] = ["granite-docling", "mineru", "olmocr"];
-
 fn validate_llamacpp_options(provider_id: &str, task: ModelTask, options: &Value) -> Result<()> {
     let is_embed = matches!(task, ModelTask::Embed);
 
     let mut required: Vec<&str> = vec!["base_url"];
     if is_embed {
         required.extend(["max_input_tokens", "embedding_dimensions"]);
+    }
+    if task == ModelTask::EmbedMultimodal {
+        required.push("embedding_dimensions");
     }
 
     let Some(map) = as_object(provider_id, options)? else {
@@ -782,7 +843,68 @@ fn validate_llamacpp_options(provider_id: &str, task: ModelTask, options: &Value
             )));
         }
     }
-    require_embedding_dimensions(provider_id, task, map)
+
+    // Which task may carry these keys is settled by the option table; here
+    // only their values are checked.
+    for key in [
+        "embedding_dimensions",
+        "output_dimensions",
+        "max_batch_inputs",
+    ] {
+        require_positive_u64(provider_id, map, key)?;
+    }
+    if let (Some(output), Some(width)) = (
+        map.get("output_dimensions").and_then(|v| v.as_u64()),
+        map.get("embedding_dimensions").and_then(|v| v.as_u64()),
+    ) && output > width
+    {
+        return Err(RuntimeError::Config(format!(
+            "Option 'output_dimensions' ({}) for provider '{}' must not exceed \
+             embedding_dimensions ({})",
+            output, provider_id, width
+        )));
+    }
+    if let Some(value) = map.get("modalities") {
+        validate_llamacpp_modalities(provider_id, value)?;
+    }
+    Ok(())
+}
+
+/// Accepted `modalities` values for `remote/llamacpp` `embed_multimodal`.
+const LLAMACPP_MODALITIES: [&str; 4] = ["text", "image", "audio", "video"];
+
+/// `modalities`: a non-empty array of distinct, known modality names.
+fn validate_llamacpp_modalities(provider_id: &str, value: &Value) -> Result<()> {
+    let bad = |detail: String| {
+        RuntimeError::Config(format!(
+            "Option 'modalities' for provider '{}' {}",
+            provider_id, detail
+        ))
+    };
+    let items = value
+        .as_array()
+        .ok_or_else(|| bad("must be an array of strings".to_string()))?;
+    if items.is_empty() {
+        return Err(bad("must not be empty".to_string()));
+    }
+    let mut seen: Vec<&str> = Vec::with_capacity(items.len());
+    for item in items {
+        let name = item
+            .as_str()
+            .ok_or_else(|| bad("must be an array of strings".to_string()))?;
+        if !LLAMACPP_MODALITIES.contains(&name) {
+            return Err(bad(format!(
+                "has unknown value '{}'; expected one of {}",
+                name,
+                LLAMACPP_MODALITIES.join(", ")
+            )));
+        }
+        if seen.contains(&name) {
+            return Err(bad(format!("lists '{}' more than once", name)));
+        }
+        seen.push(name);
+    }
+    Ok(())
 }
 
 /// Validate Azure OpenAI options: string keys, `api_version`, and optional
@@ -842,6 +964,9 @@ fn validate_local_onnx_options(provider_id: &str, task: ModelTask, options: &Val
             ],
         )?;
         require_positive_u64(provider_id, map, "max_seq_len")?;
+        require_positive_u64(provider_id, map, "max_concurrent")?;
+        require_positive_u64(provider_id, map, "label_cache_entries")?;
+        require_bool_keys(provider_id, map, &["batch_windows", "verify_files"])?;
         validate_nlp_generation(provider_id, map)?;
     }
 

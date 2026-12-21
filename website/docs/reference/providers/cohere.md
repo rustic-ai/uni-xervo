@@ -56,8 +56,9 @@ Authoritative Uni-Xervo option schema:
 Cohere Embed v4 takes a mixed `inputs: [{ "content": [...] }]` payload
 of text and image blocks. Uni-Xervo converts `MultimodalBlock::Text` and
 `MultimodalBlock::Image` (URL or raw bytes — bytes are base64-encoded
-into a `data:image/...` URL upstream). `MultimodalBlock::Audio` is
-rejected because Cohere Embed v4 does not accept audio inputs.
+into a `data:image/...` URL upstream). `MultimodalBlock::Audio` and
+`MultimodalBlock::Video` are rejected because Cohere Embed v4 does not
+accept audio or video inputs.
 
 ```json
 {
