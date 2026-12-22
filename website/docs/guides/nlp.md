@@ -333,6 +333,7 @@ pub struct NlpFact {
     pub modality: FactModality,    // Asserted | Hypothetical | Planned | Desired | Questioned | Reported
     pub holder: Option<usize>,     // whoever holds the belief
     pub time: Option<usize>,       // a temporal entity, when the schema has one
+    pub source: NlpFactSource,     // Schema | Route (kniv v8's route for untrained relations)
 }
 ```
 
@@ -348,8 +349,9 @@ filtering on the margin.
 
 ### Calibration
 
-A v7 release ships `calibration.json`: dev-tuned decoding thresholds that the
-published quality figures were measured with. They are readable, and
+A v7 release ships `calibration.json`, and a v8 release its own calibration:
+dev-tuned decoding thresholds that the published quality figures were
+measured with. They are readable, and
 overridable per request.
 
 ```rust
@@ -430,18 +432,40 @@ The v8 settings can be overridden per request through
 `span_offset`, `coref_link_bias` and `entity_coref`. A v1 or v7 model rejects
 the v8-only ones. `rel_offsets` and `ent_o_bias` have no v8 equivalent and are
 rejected there. `verifier` turns the fact verifier off, or replaces some of
-its thresholds:
+its settings: the thresholds, how facts about a conversation's speakers are
+decided (`with_speakers`), and which relations it decides (`with_scope`):
 
 ```rust
-use uni_xervo::traits::{NlpCalibrationOverrides, NlpVerifierOverride, NlpVerifierPatch};
+use uni_xervo::traits::{
+    NlpCalibrationOverrides, NlpVerifierOverride, NlpVerifierPatch, NlpVerifierScope,
+};
 
 let mut strict = NlpCalibrationOverrides::default();
 strict.verifier = Some(NlpVerifierOverride::patch(
-    NlpVerifierPatch::default().with_threshold(0.7).with_veto(0.2),
+    NlpVerifierPatch::default()
+        .with_threshold(0.7)
+        .with_veto(0.2)
+        .with_scope(NlpVerifierScope::All),
 ));
 let mut unverified = NlpCalibrationOverrides::default();
 unverified.verifier = Some(NlpVerifierOverride::Off);
 ```
+
+What a v8 release ships is readable before any request:
+
+- `model.calibration()` gives the defaults of every setting above, the
+  verifier's included (`None` when the release has none).
+- `model.known_relations()` lists the release's label bank: relation names
+  with the descriptions it was built with. A schema label is its name and
+  description together, so reuse both to get the bank's label. The
+  calibrated relations are the keys of `calibration().rel_offsets`.
+- `model.limits()` gives the largest input (`max_input_bytes`) and the most
+  relations (`max_relations`) one request may hold; a request over either is
+  refused.
+
+Each fact says where it came from: `NlpFactSource::Schema` for the relation
+heads, `NlpFactSource::Route` for the route, which decides relations the
+model was neither trained nor calibrated for.
 
 A request's schema is sent only where it is read: relations when facts are
 asked for (`FACTS`, the document, or `open_facts`), entity types when

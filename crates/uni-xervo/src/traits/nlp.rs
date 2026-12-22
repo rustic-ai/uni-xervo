@@ -31,20 +31,20 @@ bitflags! {
         const CLS = 1 << 4;
         /// Universal-Dependencies morphological feature bundles, per word.
         ///
-        /// kniv v7 only.
+        /// kniv v7 and v8.
         const MORPH = 1 << 5;
-        /// Lemmatisation, per word. kniv v7 only.
+        /// Lemmatisation, per word. kniv v7 and v8.
         const LEMMA = 1 << 6;
-        /// Per-sentence sentiment (positive / negative / neutral). kniv v7 only.
+        /// Per-sentence sentiment (positive / negative / neutral). kniv v7 and v8.
         const SENTIMENT = 1 << 7;
-        /// Coreference: mention clusters with span boundaries. kniv v7 only.
+        /// Coreference: mention clusters with span boundaries. kniv v7 and v8.
         const COREF = 1 << 8;
         /// Typed entities — the request schema's entity types, or the model's
-        /// coarse types — grouped across their mentions. kniv v7 only.
+        /// coarse types — grouped across their mentions. kniv v7 and v8.
         const ENTITIES = 1 << 9;
         /// Entity-to-entity facts against the request schema's relations, each
         /// with polarity, modality, holder and time. Implies
-        /// [`ENTITIES`](Self::ENTITIES). kniv v7 only.
+        /// [`ENTITIES`](Self::ENTITIES). kniv v7 and v8.
         const FACTS = 1 << 10;
         /// Convenience: the five heads of the v1 cascade (POS / NER / DEP /
         /// SRL / CLS).
@@ -89,7 +89,7 @@ impl NlpTasks {
 pub struct NlpRequest<'a> {
     /// Input prose. Borrowed so batch callers don't have to clone.
     ///
-    /// kniv v7 splits it into paragraphs at blank lines (`"\n\n"`). Ignored
+    /// kniv v7 and v8 split it into paragraphs at blank lines (`"\n\n"`). Ignored
     /// when [`turns`](Self::turns) is set.
     pub text: &'a str,
     /// Which heads to populate. Unset flags result in empty fields on the
@@ -222,10 +222,11 @@ pub struct ExtractionSchema {
     /// facts are extracted.
     pub relations: Vec<LabelSpec>,
     /// Entity types to extract. `None` falls back to the model's coarse
-    /// types (kniv v7: `LOC`, `MISC`, `NUM`, `ORG`, `PER`, `TIME`).
+    /// types, listed in [`NlpLabelMaps::ent_type`] (kniv v7 and v8: `LOC`,
+    /// `MISC`, `NUM`, `ORG`, `PER`, `TIME`).
     pub entity_types: Option<Vec<LabelSpec>>,
     /// How many relations to keep per entity pair. `None` uses the model's
-    /// calibrated `rel_top` (kniv v7: 4).
+    /// calibrated [`rel_top`](NlpCalibration::rel_top).
     pub top_per_pair: Option<usize>,
 }
 
@@ -285,7 +286,7 @@ pub struct NlpResult {
     /// and supported. See [`NerEntity`].
     pub entities: Vec<NerEntity>,
     /// The full per-window analysis, for models that analyse whole windows
-    /// of words rather than one token sequence (kniv v7).
+    /// of words rather than one token sequence (kniv v7 and v8).
     ///
     /// One entry per window, in input order; the fields above are a
     /// flattened, v1-shaped projection of the same content, so callers that
@@ -460,6 +461,32 @@ pub struct NlpFact {
     /// Index into [`NlpWindow::entities`] of a temporal entity anchoring the
     /// fact. Only ever set when the schema has temporal entity types.
     pub time: Option<usize>,
+    /// Which part of the model reported the fact.
+    pub source: NlpFactSource,
+}
+
+/// Which part of the model reported a [`NlpFact`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum NlpFactSource {
+    /// The relation heads, for a relation of the request's schema.
+    #[default]
+    Schema,
+    /// kniv v8's route, which decides relations the model was neither
+    /// trained nor calibrated for. Its facts have no tuned threshold of
+    /// their own.
+    Route,
+}
+
+impl NlpFactSource {
+    /// The name kniv's output uses: `"schema"` or `"route"`.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Schema => "schema",
+            Self::Route => "route",
+        }
+    }
 }
 
 /// Whether a [`NlpFact`] is asserted or denied.
@@ -708,6 +735,97 @@ pub struct NlpCalibration {
     /// `"all"`. Both kniv v7 models ship `"none"` — chains merge mentions
     /// too eagerly and cost end-to-end relation F1.
     pub entity_coref: String,
+    /// The fact verifier's settings. `None` when the model has no verifier,
+    /// or ships it switched off (kniv v7 has none).
+    pub verifier: Option<NlpVerifierSettings>,
+    /// Which pro-form entities are dropped: `"off"`, `"all"` or
+    /// `"spatial"`. `None` for models without the setting (kniv v7).
+    pub drop_proforms: Option<String>,
+    /// The margin boost for proposed entity spans. `None` when there is no
+    /// boost: switched off, or a model without one (kniv v7).
+    pub span_boost: Option<f32>,
+    /// Whether a leading article is dropped from reported mentions. `None`
+    /// for models without the setting (kniv v7).
+    pub trim_articles: Option<bool>,
+}
+
+/// The fact verifier's settings, as a release ships them
+/// ([`NlpCalibration::verifier`]). Each one can be replaced per request
+/// through [`NlpVerifierPatch`].
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub struct NlpVerifierSettings {
+    /// Keep a fact whose verifier probability is at least this.
+    pub threshold: f32,
+    /// Candidates with a margin below `-floor` are not verified.
+    pub floor: f32,
+    /// Veto calibrated relations in prose below this probability (`0`:
+    /// off).
+    pub veto: f32,
+    /// Keep open facts whose verifier probability is at least this.
+    pub open_threshold: f32,
+    /// How facts whose head or tail is a conversation's speaker are decided.
+    pub speakers: NlpVerifierSpeakers,
+    /// Which relations the verifier decides.
+    pub scope: NlpVerifierScope,
+}
+
+/// How the verifier treats facts about a conversation's speakers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum NlpVerifierSpeakers {
+    /// They keep the margin rule; the verifier does not decide them.
+    Margin,
+    /// The verifier decides them like any other fact.
+    Verifier,
+}
+
+impl NlpVerifierSpeakers {
+    /// The setting's name in kniv's calibration: `"margin"` or `"verifier"`.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Margin => "margin",
+            Self::Verifier => "verifier",
+        }
+    }
+}
+
+/// Which relations the verifier decides.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum NlpVerifierScope {
+    /// The relations it was trained on.
+    Trained,
+    /// Every relation in a conversation; the trained ones elsewhere.
+    Conversation,
+    /// Every relation everywhere.
+    All,
+}
+
+impl NlpVerifierScope {
+    /// The setting's name in kniv's calibration: `"trained"`,
+    /// `"conversation"` or `"all"`.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Trained => "trained",
+            Self::Conversation => "conversation",
+            Self::All => "all",
+        }
+    }
+}
+
+/// What a model accepts in one request, for checking input before sending
+/// it ([`NlpModel::limits`]). A request over a limit is refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct NlpLimits {
+    /// Largest input, in UTF-8 bytes: the text, or every turn's speaker and
+    /// text together.
+    pub max_input_bytes: u64,
+    /// Most relations in one request's schema.
+    pub max_relations: usize,
 }
 
 /// Per-request overrides of [`NlpCalibration`]. Unset fields keep the
@@ -795,6 +913,10 @@ pub struct NlpVerifierPatch {
     pub veto: Option<f32>,
     /// Keep open facts whose verifier probability is at least this.
     pub open_threshold: Option<f32>,
+    /// How facts about a conversation's speakers are decided.
+    pub speakers: Option<NlpVerifierSpeakers>,
+    /// Which relations the verifier decides.
+    pub scope: Option<NlpVerifierScope>,
 }
 
 impl NlpVerifierPatch {
@@ -823,6 +945,20 @@ impl NlpVerifierPatch {
     #[must_use]
     pub fn with_open_threshold(mut self, open_threshold: f32) -> Self {
         self.open_threshold = Some(open_threshold);
+        self
+    }
+
+    /// Set [`speakers`](Self::speakers).
+    #[must_use]
+    pub fn with_speakers(mut self, speakers: NlpVerifierSpeakers) -> Self {
+        self.speakers = Some(speakers);
+        self
+    }
+
+    /// Set [`scope`](Self::scope).
+    #[must_use]
+    pub fn with_scope(mut self, scope: NlpVerifierScope) -> Self {
+        self.scope = Some(scope);
         self
     }
 }
@@ -865,6 +1001,31 @@ impl NlpCalibration {
         }
         if let Some(v) = &overrides.entity_coref {
             out.entity_coref = v.clone();
+        }
+        match &overrides.verifier {
+            Some(NlpVerifierOverride::Off) => out.verifier = None,
+            Some(NlpVerifierOverride::Patch(p)) => {
+                // a patch changes a verifier's settings; it does not switch
+                // on one the release ships off
+                if let Some(v) = &mut out.verifier {
+                    v.threshold = p.threshold.unwrap_or(v.threshold);
+                    v.floor = p.floor.unwrap_or(v.floor);
+                    v.veto = p.veto.unwrap_or(v.veto);
+                    v.open_threshold = p.open_threshold.unwrap_or(v.open_threshold);
+                    v.speakers = p.speakers.unwrap_or(v.speakers);
+                    v.scope = p.scope.unwrap_or(v.scope);
+                }
+            }
+            None => {}
+        }
+        if let Some(v) = &overrides.drop_proforms {
+            out.drop_proforms = Some(v.clone());
+        }
+        if let Some(v) = overrides.span_boost {
+            out.span_boost = v;
+        }
+        if let Some(v) = overrides.trim_articles {
+            out.trim_articles = Some(v);
         }
         out
     }
@@ -918,9 +1079,28 @@ pub trait NlpModel: ModelInfo {
 
     /// The decoding thresholds this model ships, if it has any.
     ///
-    /// `Some` for kniv v7, whose `calibration.json` is what
-    /// [`NlpRequest::calibration`] overrides.
+    /// `Some` for kniv v7 (its `calibration.json`) and kniv v8 (the
+    /// release's calibration); this is what [`NlpRequest::calibration`]
+    /// overrides.
     fn calibration(&self) -> Option<&NlpCalibration> {
+        None
+    }
+
+    /// The relations the model's label bank holds, with the descriptions it
+    /// was built with. Empty when the model exposes none (everything but
+    /// kniv v8).
+    ///
+    /// A schema label is its name and description together, so a schema
+    /// entry with a bank relation's exact name and description reuses that
+    /// relation's label. The relations the release was calibrated for are
+    /// the keys of [`NlpCalibration::rel_offsets`].
+    fn known_relations(&self) -> &[LabelSpec] {
+        &[]
+    }
+
+    /// What one request may hold, if the model has limits. `Some` for kniv
+    /// v8, which refuses a request over them.
+    fn limits(&self) -> Option<&NlpLimits> {
         None
     }
 
@@ -987,5 +1167,54 @@ mod tests {
         assert_eq!(merged.unseen_offset, -1.5);
         assert_eq!(merged.rel_top, 4);
         assert_eq!(merged.entity_coref, "none");
+    }
+
+    #[test]
+    fn verifier_and_entity_overrides_apply_to_the_calibration() {
+        let base = crate::traits::NlpCalibration {
+            verifier: Some(NlpVerifierSettings {
+                threshold: 0.5,
+                floor: 2.0,
+                veto: 0.0,
+                open_threshold: 0.6,
+                speakers: NlpVerifierSpeakers::Margin,
+                scope: NlpVerifierScope::Trained,
+            }),
+            drop_proforms: Some("all".to_string()),
+            span_boost: Some(1.0),
+            trim_articles: Some(true),
+            ..Default::default()
+        };
+        let patch = NlpCalibrationOverrides {
+            verifier: Some(NlpVerifierOverride::patch(
+                NlpVerifierPatch::default()
+                    .with_threshold(0.7)
+                    .with_scope(NlpVerifierScope::All),
+            )),
+            drop_proforms: Some("spatial".to_string()),
+            span_boost: Some(None),
+            trim_articles: Some(false),
+            ..Default::default()
+        };
+        let merged = base.with_overrides(&patch);
+        let v = merged.verifier.as_ref().unwrap();
+        assert_eq!(v.threshold, 0.7);
+        assert_eq!(v.scope, NlpVerifierScope::All);
+        // unset fields keep the release's value
+        assert_eq!(v.floor, 2.0);
+        assert_eq!(v.speakers, NlpVerifierSpeakers::Margin);
+        assert_eq!(merged.drop_proforms.as_deref(), Some("spatial"));
+        assert_eq!(merged.span_boost, None);
+        assert_eq!(merged.trim_articles, Some(false));
+
+        let off = NlpCalibrationOverrides {
+            verifier: Some(NlpVerifierOverride::Off),
+            ..Default::default()
+        };
+        assert_eq!(base.with_overrides(&off).verifier, None);
+
+        // a patch does not switch on a verifier the release ships off
+        let none = crate::traits::NlpCalibration::default();
+        assert_eq!(none.with_overrides(&patch).verifier, None);
     }
 }

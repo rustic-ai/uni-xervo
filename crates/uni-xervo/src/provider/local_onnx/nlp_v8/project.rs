@@ -25,9 +25,9 @@
 use super::vendor::core::output::{Modality, Polarity, RawWindow};
 use super::vendor::core::window::{Input, Window, Windows};
 use crate::traits::{
-    DepLink, FactModality, FactPolarity, NerEntity, NlpEntity, NlpFact, NlpResult, NlpSentence,
-    NlpTasks, NlpToken, NlpWindow, SpeechAct, SrlFrame, SrlRole, WindowFrame, WindowSentence,
-    WordAnalysis, WordSpan,
+    DepLink, FactModality, FactPolarity, NerEntity, NlpEntity, NlpFact, NlpFactSource, NlpResult,
+    NlpSentence, NlpTasks, NlpToken, NlpWindow, SpeechAct, SrlFrame, SrlRole, WindowFrame,
+    WindowSentence, WordAnalysis, WordSpan,
 };
 
 /// Project kniv's windows of `input` onto an [`NlpResult`] for `tasks`.
@@ -187,6 +187,13 @@ fn window(win: &Window, r: &RawWindow, tasks: NlpTasks) -> NlpWindow {
                 modality: modality(f.modality),
                 holder: f.holder.map(idx),
                 time: f.time.map(idx),
+                // kniv marks route facts; the rest come from the schema,
+                // as its assembled output reads them
+                source: if f.source.as_deref() == Some("route") {
+                    NlpFactSource::Route
+                } else {
+                    NlpFactSource::Schema
+                },
             })
             .collect()
     } else {
@@ -593,6 +600,7 @@ mod tests {
         assert_eq!((f.head, f.tail), (0, 1));
         assert_eq!(w0.entities[f.tail].text, "London");
         assert!((f.margin - 2.5).abs() < 1e-6);
+        assert_eq!(f.source, NlpFactSource::Schema);
 
         let w1 = &r.windows[1];
         let f = &w1.facts[0];
@@ -602,6 +610,7 @@ mod tests {
         assert_eq!(f.modality, FactModality::Reported);
         assert_eq!(f.holder, Some(0));
         assert_eq!(f.time.map(|t| w1.entities[t].text.as_str()), Some("1843"));
+        assert_eq!(f.source, NlpFactSource::Route);
         assert_eq!(w1.entities[2].spans, [(4, 5)]);
     }
 

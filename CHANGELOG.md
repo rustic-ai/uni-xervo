@@ -76,7 +76,19 @@ meaning. One error message changed: a misplaced
   `#[non_exhaustive]` and built with `NlpVerifierPatch::default().with_*`
   (`with_threshold`, `with_floor`, `with_veto`, `with_open_threshold`) and
   `NlpVerifierOverride::patch`, so kniv's further verifier settings can be
-  added later without a break.
+  added later without a break. `with_speakers` (`NlpVerifierSpeakers`) and
+  `with_scope` (`NlpVerifierScope`) set how facts about a conversation's
+  speakers are decided and which relations the verifier decides.
+- `NlpFact::source` (`NlpFactSource`): `Schema` for the relation heads,
+  `Route` for kniv v8's route, which decides relations the model was neither
+  trained nor calibrated for. v7 facts are `Schema`.
+- `NlpCalibration` gains `verifier` (`NlpVerifierSettings`),
+  `drop_proforms`, `span_boost` and `trim_articles`, so a v8 model's
+  `calibration()` gives the defaults of every setting a request can
+  override. They are `None` on v7, and `with_overrides` applies them.
+- `NlpModel::known_relations()` (the release's label bank: names with their
+  descriptions) and `NlpModel::limits()` (`NlpLimits`: `max_input_bytes`,
+  `max_relations`), filled for v8, empty and `None` elsewhere.
 - New `local/onnx` NLP options for v8: `batch_windows`, `verify_files`,
   `max_concurrent` (requests at once per loaded model, default the CPU count
   capped at 4) and `label_cache_entries`. `variant` defaults to
@@ -159,6 +171,8 @@ meaning. One error message changed: a misplaced
 
 ### Fixed
 
+- The runtime's NLP wrapper now forwards `NlpModel::calibration()`; through
+  `ModelRuntime::nlp_model` it returned `None` even for kniv v7 (since 0.20.0).
 - `ModelRuntime::verify` and `verify_all` now return a future that is `Send`
   for every lifetime, so they can be called inside `tokio::spawn`,
   `pyo3_async_runtimes::tokio::future_into_py` and other code that requires

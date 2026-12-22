@@ -19,13 +19,14 @@
 //!
 //! [`NlpResult`]: crate::traits::NlpResult
 
-use super::vendor::core::manifest::{EntityCoref, Limits};
+use super::vendor::core::manifest::{EntityCoref, Limits, SpeakerMode, VerifierScope};
 use super::vendor::core::pipeline::run::Request;
 use super::vendor::core::schema::{Label, check_labels};
 use super::vendor::core::settings::{Overrides, ProformSetting, VerifierOverride, VerifierPatch};
 use crate::error::{Result, RuntimeError};
 use crate::traits::{
     LabelSpec, NlpCalibrationOverrides, NlpRequest, NlpTasks, NlpVerifierOverride,
+    NlpVerifierScope, NlpVerifierSpeakers,
 };
 
 /// Task flags whose layers come from kniv's linguistic pass.
@@ -187,7 +188,15 @@ pub(super) fn overrides(
             floor: p.floor.map(f64::from),
             veto: p.veto.map(f64::from),
             open_threshold: p.open_threshold.map(f64::from),
-            ..Default::default()
+            speakers: p.speakers.map(|m| match m {
+                NlpVerifierSpeakers::Margin => SpeakerMode::Margin,
+                NlpVerifierSpeakers::Verifier => SpeakerMode::Verifier,
+            }),
+            scope: p.scope.map(|m| match m {
+                NlpVerifierScope::Trained => VerifierScope::Trained,
+                NlpVerifierScope::Conversation => VerifierScope::Conversation,
+                NlpVerifierScope::All => VerifierScope::All,
+            }),
         }),
     });
     Ok(Overrides {
@@ -454,7 +463,9 @@ mod tests {
             verifier: Some(NlpVerifierOverride::patch(
                 NlpVerifierPatch::default()
                     .with_threshold(0.5)
-                    .with_veto(0.0),
+                    .with_veto(0.0)
+                    .with_speakers(NlpVerifierSpeakers::Verifier)
+                    .with_scope(NlpVerifierScope::Conversation),
             )),
             drop_proforms: Some("off".into()),
             span_boost: Some(Some(1.5)),
@@ -466,6 +477,8 @@ mod tests {
             Some(VerifierOverride::Set(VerifierPatch {
                 threshold: Some(0.5),
                 veto: Some(0.0),
+                speakers: Some(SpeakerMode::Verifier),
+                scope: Some(VerifierScope::Conversation),
                 ..Default::default()
             }))
         );
